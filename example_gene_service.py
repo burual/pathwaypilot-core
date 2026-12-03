@@ -2,6 +2,7 @@
 
 要点：service 全程只接触 Pydantic 模型，看不到也不依赖任何 SQLAlchemy 对象。
 """
+
 from __future__ import annotations
 
 from typing import Any, Mapping, Optional
@@ -14,7 +15,7 @@ from base_service import (
     service_error_handler,
 )
 from repositories import GeneRepository, get_repository
-from schemas import GeneSchema
+from schemas import GeneSchema, Page
 from utils.cache import _MISS
 
 
@@ -22,6 +23,13 @@ class GeneService(BaseService[dict, str]):
     entity_name = "gene"
     enable_cache = True
     cache_ttl = 60
+    #: 写操作要失效的缓存域。
+    #:
+    #: ⚠️ 必须带上 "search"：`search()` 把结果缓存在 `gene:search:<kw>:<limit>`
+    #: 下，而基类默认的 `("list",)` 只清 `gene:list:*`。漏掉这一项时，改完
+    #: symbol/name 后旧关键词仍能命中**旧行**（最长 cache_ttl=60s 的脏读），
+    #: 而这类脏读在手工点一下时几乎看不出来 —— 正是 base_service 里写明的那条约束。
+    write_invalidates = ("list", "search")
 
     def __init__(
         self,
@@ -60,6 +68,12 @@ class GeneService(BaseService[dict, str]):
     def _query(self, filters: Mapping[str, Any]) -> list[dict]:
         return [g.model_dump() for g in self._genes.find_all(**filters)]
 
+    def _query_page(
+        self, filters: Mapping[str, Any], *, limit: int, offset: int
+    ) -> Page[GeneSchema]:
+        """分页查询：委托 Repository 的 paginate()，返回 `Page[GeneSchema]`。"""
+        return self._genes.paginate(limit=limit, offset=offset, **filters)
+
     def _persist(self, data: Mapping[str, Any]) -> dict:
         return self._genes.save(GeneSchema(**data)).model_dump()
 
@@ -92,8 +106,8 @@ class GeneService(BaseService[dict, str]):
     def search(self, keyword: str, limit: int = 20) -> list[GeneSchema]:
         key = self.cache_key("search", keyword.lower(), limit)
         cached = self.cache_get(key)
-        if cached is not _MISS:          # 哨兵判断：不能写 `is not None`
-            return list(cached)          # 返回副本：避免调用方 append 污染缓存里的那个 list
+        if cached is not _MISS:  # 哨兵判断：不能写 `is not None`
+            return list(cached)  # 返回副本：避免调用方 append 污染缓存里的那个 list
         genes = self._genes.search(keyword, limit=limit)
         self.cache_set(key, list(genes), self.cache_ttl)
         return genes

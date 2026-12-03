@@ -12,12 +12,13 @@
 手编示例最容易漏 `meta` / `error` 键，或把 404 的 code 写成别的 ——
 文档与实现不一致比没有文档更糟。**改接口后请一并更新这里与 `docs/API.md`。**
 """
+
 from __future__ import annotations
 
 from typing import Any
 
 from app.openapi_models import ApiEnvelope
-from schemas import GeneSchema
+from schemas import GeneSchema, Page
 
 __all__ = [
     "BODY_ERROR",
@@ -69,9 +70,16 @@ _EX_OK: dict[str, Any] = {
 
 _EX_LIST: dict[str, Any] = {
     "success": True,
-    "data": [_EX_GENE],
+    "data": {
+        "items": [_EX_GENE],
+        "total": 1,
+        "limit": 20,
+        "offset": 0,
+        "page": 1,
+        "pages": 1,
+    },
     "message": "ok",
-    "meta": {"count": 1},
+    "meta": {},
     "error": None,
 }
 
@@ -152,7 +160,9 @@ def _resp(
     return {status: entry}
 
 
-def _err(status: int, code: str, when: str, example: dict[str, Any]) -> dict[int | str, dict[str, Any]]:
+def _err(
+    status: int, code: str, when: str, example: dict[str, Any]
+) -> dict[int | str, dict[str, Any]]:
     """构造 OpenAPI 的单个错误响应条目（信封模型 + 真实示例）。"""
     return _resp(status, f"{when}（信封 `error.code = {code}`）", example, model=ApiEnvelope[Any])
 
@@ -172,7 +182,7 @@ QUERY_ERROR = _err(422, "VALIDATION_ERROR", "查询参数越界（如 limit>200�
 #: 成功响应（按载荷类型区分：单对象 / 对象数组 / 无载荷）
 OK_ONE = _resp(200, "查询成功", _EX_OK, model=ApiEnvelope[GeneSchema])
 OK_CREATED = _resp(201, "创建成功", _EX_CREATED, model=ApiEnvelope[GeneSchema])
-OK_LIST = _resp(200, "查询成功", _EX_LIST, model=ApiEnvelope[list[GeneSchema]])
+OK_LIST = _resp(200, "查询成功（分页信封）", _EX_LIST, model=ApiEnvelope[Page[GeneSchema]])
 OK_NONE = _resp(200, "删除成功", _EX_DELETED, model=ApiEnvelope[Any])
 
 
@@ -231,12 +241,14 @@ LIST_DESC = """
 
 未提供的过滤条件由 repository 自动忽略（`None` 不会变成 `WHERE col IS NULL`）。
 
-⚠️ 当前是「过滤 + 分页」而非「分页元信息」：响应 `meta` 只给 `count`
-（本页实际条数），**没有** `total`。需要总数请另行统计。
-
 **输出**
 
-`200 OK`，`data` 为对象数组。
+`200 OK`，`data` 为分页信封 `Page[GeneSchema]`：
+
+* `items`：本页基因对象数组（已翻译为 `GeneSchema`，绝不含 ORM 对象）；
+* `total`：满足过滤条件的总命中数（**不受 limit/offset 影响**，可据此算总页数）；
+* `limit` / `offset`：回声本次请求的分页参数；
+* `page` / `pages`：当前页码（从 1 起）与总页数，前端可直接用于翻页控件。
 
 ```bash
 curl 'http://localhost:8000/api/genes?pathway_id=hsa04115&limit=5&offset=0'
@@ -245,12 +257,19 @@ curl 'http://localhost:8000/api/genes?pathway_id=hsa04115&limit=5&offset=0'
 ```json
 {
   "success": true,
-  "data": [
-    {"id": 1, "symbol": "TP53", "name": "tumor protein p53",
-     "pathway_id": "hsa04115", "chromosome": "17p13.1"}
-  ],
+  "data": {
+    "items": [
+      {"id": 1, "symbol": "TP53", "name": "tumor protein p53",
+       "pathway_id": "hsa04115", "chromosome": "17p13.1"}
+    ],
+    "total": 1,
+    "limit": 5,
+    "offset": 0,
+    "page": 1,
+    "pages": 1
+  },
   "message": "ok",
-  "meta": {"count": 1},
+  "meta": {},
   "error": null
 }
 ```

@@ -15,6 +15,8 @@ envs/
 
 # ---- 测试 / 覆盖率产物（CI 会生成，不入库）----
 .pytest_cache/
+# pytest 的 --basetemp 目录（Windows 上用它绕开系统临时目录的权限问题）
+.pytest_tmp/
 .coverage
 .coverage.*
 coverage.xml
@@ -78,3 +80,14 @@ id_ed25519*
 .env
 .env.*
 !.env.example
+
+# ---- 本地数据（由 KEGG 导入生成，可从 sources/ 重建；不入库）----
+*.db
+*.db.bak.*
+
+# ---- 评测集生成物（由 eval/build_pool.py 产出，依赖当前 ranker 的输出）----
+# qrels.jsonl 是人工劳动成果，**必须入库**，所以不在下面忽略。
+eval/pool.jsonl
+eval/label_data.js
+eval/runs/
+eval/labels.json

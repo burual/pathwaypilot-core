@@ -10,17 +10,23 @@
 `/docs` 首屏与侧栏分组。放在应用工厂而非路由上，是为了让「有哪些分组」有一个
 单一出处 —— 路由那边只声明 `tags=[TAG]`，分组说明在这里补齐。
 """
+
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.openapi_models import ApiEnvelope
 from app.routes.genes import router as genes_router
+from app.routes.search import router as search_router
+from app.routes.skills import router as skills_router
+from app.routes.viz import router as viz_router
 from base_service import ServiceError
 from utils.response import error, from_exception, success, to_http
 
@@ -81,10 +87,34 @@ _OPENAPI_TAGS = [
         "name": "meta",
         "description": "服务自身的状态端点，不涉及业务数据。",
     },
+    {
+        "name": "search",
+        "description": (
+            "通路检索：自由文本走 SQLite FTS5 + BM25（字段权重 name > category），"
+            "标识符形态走主键精确匹配。返回的 `name` / `category` / `gene_count` "
+            "可直接驱动网络图的标签、着色与节点大小。"
+        ),
+    },
+    {
+        "name": "viz",
+        "description": (
+            "可视化规格与 2D/3D 渲染入口。算法仍在 `viz/`，路由只做参数校验与统一信封。"
+        ),
+    },
+    {
+        "name": "skills",
+        "description": (
+            "把能力注册表投影成大模型 Skill：OpenAI tools、系统提示词、"
+            "以及只跑核心算法的 tool_call 执行端点。"
+        ),
+    },
 ]
 
 #: 文档里的示例请求地址。uvicorn 默认端口即 8000。
 _SERVERS = [{"url": "http://localhost:8000", "description": "本地开发（uvicorn 默认端口）"}]
+
+#: 自包含演示页目录（同源挂载到 /demo，避免 file:// 打开时的 CORS 问题）。
+_DEMO_DIR = Path(__file__).resolve().parents[1] / "demo"
 
 #: 成功响应用的信封 schema（`data` 为 null，供 health 这类端点复用）
 _HEALTH_EXAMPLE: dict[str, Any] = {
@@ -119,9 +149,7 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=status, content=payload)
 
     @application.exception_handler(RequestValidationError)
-    async def _request_validation(
-        _request: Request, exc: RequestValidationError
-    ) -> JSONResponse:
+    async def _request_validation(_request: Request, exc: RequestValidationError) -> JSONResponse:
         """入参校验失败也套同一信封（默认的 {"detail": [...]} 与本仓信封不一致）。
 
         ⚠️ 必须过一遍 jsonable_encoder：Pydantic 的 errors() 的 ctx 里可能带
@@ -164,7 +192,12 @@ curl http://localhost:8000/api/health
 }
 ```
 """,
-        responses={200: {"model": ApiEnvelope[Any], "content": {"application/json": {"example": _HEALTH_EXAMPLE}}}},
+        responses={
+            200: {
+                "model": ApiEnvelope[Any],
+                "content": {"application/json": {"example": _HEALTH_EXAMPLE}},
+            }
+        },
     )
     def health() -> Any:
         # 返回类型标 Any 而非 dict：信封是 TypedDict，写成具体类型会被 FastAPI
@@ -172,6 +205,15 @@ curl http://localhost:8000/api/health
         return success({"status": "ok"})
 
     application.include_router(genes_router)
+    application.include_router(search_router)
+    application.include_router(viz_router)
+    application.include_router(skills_router)
+
+    # 演示页：同源提供，前端可直接 fetch /api/viz/* 与 /api/skills/*。
+    # 目录缺失时静默跳过，避免裁剪部署（只带 app/）时启动失败。
+    if _DEMO_DIR.is_dir():
+        application.mount("/demo", StaticFiles(directory=_DEMO_DIR, html=True), name="demo")
+
     return application
 
 

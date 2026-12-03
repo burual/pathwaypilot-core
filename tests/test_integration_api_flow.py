@@ -15,6 +15,7 @@
 ⚠️ 本文件**不使用** db_session：所有落库校验走 `db_query`（每次新开短会话）。
 理由见 tests/conftest.py 里 db_query 的说明（共享连接 + 悬挂事务陷阱）。
 """
+
 from __future__ import annotations
 
 import pytest
@@ -74,7 +75,7 @@ def test_post_creates_resource_and_writes_it_to_the_database(client, db_query) -
     assert body["success"] is True
     assert body["error"] is None
     assert body["meta"]["status"] == 201
-    assert isinstance(body["data"]["id"], int)      # 主键来自数据库自增
+    assert isinstance(body["data"]["id"], int)  # 主键来自数据库自增
 
     # Assert —— 数据库层（绕过 API 直接查表）
     rows = db_query(select(Gene))
@@ -107,9 +108,7 @@ def test_get_returns_the_created_resource(client, db_query) -> None:
 # --------------------------------------------------------------------------- #
 # 用例 3：PUT 局部更新只改给定字段，数据库同步生效
 # --------------------------------------------------------------------------- #
-def test_put_partial_update_persists_and_leaves_other_columns_alone(
-    client, db_query
-) -> None:
+def test_put_partial_update_persists_and_leaves_other_columns_alone(client, db_query) -> None:
     # Arrange
     created = _post_gene(client)
 
@@ -120,7 +119,7 @@ def test_put_partial_update_persists_and_leaves_other_columns_alone(
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["name"] == "p53 (renamed)"
-    assert data["symbol"] == "TP53"                  # 未被请求体提到的字段不能被清空
+    assert data["symbol"] == "TP53"  # 未被请求体提到的字段不能被清空
 
     # Assert —— 数据库层：只有 name 变了
     row = db_query(select(Gene))[0]
@@ -142,9 +141,7 @@ def test_get_reflects_update_even_after_the_result_was_cached(client, db_query) 
     """
     # Arrange：创建 + 先 GET 一次，让缓存被填上
     created = _post_gene(client)
-    assert client.get(f"/api/genes/{created['id']}").json()["data"]["name"] == (
-        "tumor protein p53"
-    )
+    assert client.get(f"/api/genes/{created['id']}").json()["data"]["name"] == ("tumor protein p53")
 
     # Act
     client.put(f"/api/genes/{created['id']}", json={"name": "p53 (renamed)"})
@@ -168,7 +165,7 @@ def test_list_reflects_new_rows_created_by_later_requests(client, db_query) -> N
     # Arrange：先 GET 一次空列表，把「空快照」缓存上
     first = client.get("/api/genes")
     assert first.status_code == 200
-    assert first.json()["meta"]["count"] == 0
+    assert first.json()["data"]["total"] == 0
 
     # Act
     _post_gene(client, symbol="TP53")
@@ -176,9 +173,39 @@ def test_list_reflects_new_rows_created_by_later_requests(client, db_query) -> N
     second = client.get("/api/genes")
 
     # Assert
-    assert second.json()["meta"]["count"] == 2
-    assert [g["symbol"] for g in second.json()["data"]] == ["TP53", "MDM2"]
+    assert second.json()["data"]["total"] == 2
+    assert [g["symbol"] for g in second.json()["data"]["items"]] == ["TP53", "MDM2"]
     assert _row_count(db_query) == 2
+
+
+# --------------------------------------------------------------------------- #
+# 用例 5b：列表接口返回分页信封（total 不受 limit 影响、page/pages 可用）
+# --------------------------------------------------------------------------- #
+def test_list_genes_returns_paginated_envelope(client) -> None:
+    """GET /api/genes 现在返回分页信封：data.total 为总数、data.items 为本页、翻页字段齐全。
+
+    ⚠️ `total` 必须不受 `limit` 影响 —— 这是分页与「只切片的 list」的本质区别，
+    也是上一版（只给 meta.count）被刻意不做的点。这里把它钉住。
+    """
+    # Arrange
+    _post_gene(client, symbol="TP53")
+    _post_gene(client, symbol="MDM2")
+
+    # Act：取第一页，limit=1（每页只 1 条，便于断言 pages）
+    response = client.get("/api/genes", params={"limit": 1, "offset": 0})
+
+    # Assert
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    data = body["data"]
+    assert data["total"] == 2  # 共 2 条，不受 limit=1 影响
+    assert len(data["items"]) == 1  # 本页只 1 条
+    assert data["limit"] == 1
+    assert data["offset"] == 0
+    assert data["page"] == 1
+    assert data["pages"] == 2  # 共 2 条 / 每页 1 条
+    assert body["meta"] == {}  # 分页信息都在 data 里，meta 留空
 
 
 # --------------------------------------------------------------------------- #
@@ -360,7 +387,7 @@ def test_real_get_db_commits_after_the_request(app_db_engine) -> None:
     session = next(generator)
     session.add(Gene(symbol="TP53", name="tumor protein p53"))
     session.flush()
-    assert _raw_count(app_db_engine) == 0        # 还没 commit -> 另一条连接看不到
+    assert _raw_count(app_db_engine) == 0  # 还没 commit -> 另一条连接看不到
 
     # Act：请求收尾（路由返回后 FastAPI 会做的事）
     _drain(generator)

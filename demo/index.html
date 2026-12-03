@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PathwayPilot · 2D/3D 可视化与 LLM Skill 演示</title>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<style>
+  :root{
+    --brand:#6E1F57; --brand-hover:#581845; --brand-soft:#F7F0F5;
+    --text:#1A1D23; --text2:#3D4452; --muted:#6B7280;
+    --border:#D1D5DB; --border-soft:#EDE0E9; --bg:#F3F4F6; --card:#FFFFFF;
+    --up:#C05621; --down:#2C7A7B;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:Inter,"Source Sans 3",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:15px;line-height:1.6}
+  header{background:var(--brand);color:#fff;padding:18px 28px}
+  header h1{margin:0;font-size:18px;font-weight:600}
+  header p{margin:4px 0 0;font-size:13px;opacity:.85}
+  main{max-width:1200px;margin:20px auto 48px;padding:0 20px;display:grid;
+    grid-template-columns:320px 1fr;gap:20px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:20px}
+  .card h2{margin:0 0 4px;font-size:16px;font-weight:600}
+  .card .hint{margin:0 0 16px;font-size:12px;color:var(--muted)}
+  label{display:block;font-size:13px;color:var(--text2);margin-bottom:12px}
+  select,input,textarea{width:100%;margin-top:4px;padding:8px 10px;border:1px solid var(--border);
+    border-radius:6px;font-family:inherit;font-size:14px;color:var(--text);background:#fff}
+  textarea{min-height:70px;resize:vertical}
+  .seg{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden;margin-bottom:12px}
+  .seg button{border:0;background:#fff;color:var(--text2);padding:7px 16px;font-size:13px;cursor:pointer}
+  .seg button.on{background:var(--brand);color:#fff}
+  .seg button:disabled{color:#B4B2A9;cursor:not-allowed}
+  .btn{border-radius:6px;padding:9px 18px;font-size:14px;border:1px solid transparent;cursor:pointer;font-family:inherit}
+  .btn.primary{background:var(--brand);color:#fff}
+  .btn.primary:hover{background:var(--brand-hover)}
+  .btn.ghost{background:#fff;color:var(--brand);border-color:var(--brand)}
+  .btn.ghost:hover{background:var(--brand-soft)}
+  .btn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  #chart{width:100%;height:520px}
+  .llm-card{grid-column:1 / -1}
+  .grid3{display:grid;grid-template-columns:1.4fr 1fr 1.2fr;gap:12px}
+  .grid3 label{margin-bottom:0}
+  .output{margin-top:14px;background:#0F172A;color:#E5E7EB;border-radius:8px;padding:14px;
+    min-height:88px;max-height:260px;overflow:auto;font-family:"JetBrains Mono",Consolas,monospace;
+    font-size:12px;white-space:pre-wrap;word-break:break-word}
+  .status{font-size:12px;color:var(--muted);margin-top:10px;min-height:18px}
+  .badge{display:inline-block;background:var(--brand-soft);color:var(--brand);
+    border-radius:4px;padding:2px 8px;font-size:12px;margin-left:6px}
+  .search-row{display:flex;gap:8px;align-items:flex-end}
+  .search-row label{flex:1;margin-bottom:0}
+  .hits{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;min-height:0}
+  .hit{border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:#fff;
+    cursor:pointer;text-align:left;font-family:inherit;max-width:290px;transition:.12s}
+  .hit:hover{border-color:var(--brand);background:var(--brand-soft)}
+  .hit strong{display:block;font-size:13px;font-weight:600;color:var(--text);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:266px}
+  .hit span{font-size:11px;color:var(--muted)}
+  @media(max-width:900px){main{grid-template-columns:1fr}.grid3{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>PathwayPilot · 2D/3D 可视化与 LLM Skill 演示</h1>
+  <p>算法在服务端 <code>viz/</code>，渲染在前端 Plotly.js；大模型只负责调用工具，不接管绘图。</p>
+</header>
+
+<main>
+  <section class="card llm-card">
+    <h2>检索通路 → 拓扑网络<span class="badge">P0 端到端</span></h2>
+    <p class="hint">
+      调 <code>/api/search</code>（FTS5 + BM25 相关性排序）取候选通路，
+      点击结果再用 <code>/api/viz/network/{id}</code> 取该通路的真实拓扑并渲染。
+      「画成关系图」用 <code>/api/viz/search-graph</code> 把整批命中画成通路相似度图：
+      节点大小/透明度由 BM25 分数决定（相关性守恒映射）。
+    </p>
+    <div class="search-row">
+      <label>检索词
+        <input id="searchInput" placeholder="p53 / apoptosis / hsa04115 / cell cycle" value="p53">
+      </label>
+      <button id="searchBtn" class="btn primary">检索</button>
+      <button id="graphBtn" class="btn ghost">画成关系图</button>
+    </div>
+    <div id="hits" class="hits"></div>
+  </section>
+
+  <section class="card">
+    <h2>原生模式</h2>
+    <p class="hint">直接调用网站核心算法，返回 VizSpec 后本地渲染。</p>
+
+    <label>图型
+      <select id="chartType">
+        <option value="volcano">火山图（Volcano）</option>
+        <option value="embedding">嵌入散点（PCA / UMAP）</option>
+        <option value="heatmap">表达热图（Heatmap）</option>
+        <option value="network">通路网络（Pathway network）</option>
+      </select>
+    </label>
+
+    <label>渲染维度</label>
+    <div class="seg" id="modeSeg">
+      <button data-mode="2d" class="on">2D</button>
+      <button data-mode="3d">3D</button>
+    </div>
+
+    <div class="btn-row">
+      <button id="renderBtn" class="btn primary">渲染</button>
+      <button id="dbBtn" class="btn ghost" hidden>从数据库加载 hsa04115</button>
+      <button id="skillBtn" class="btn ghost">查看 Skill</button>
+    </div>
+    <p id="hint" class="status"></p>
+  </section>
+
+  <section class="card">
+    <h2>渲染结果</h2>
+    <p class="hint" id="specMeta">尚未渲染</p>
+    <div id="chart"></div>
+  </section>
+
+  <section class="card llm-card">
+    <h2>大模型 Skill（BYO Key）<span class="badge">Key 只在浏览器</span></h2>
+    <p class="hint">
+      前端取 <code>/api/skills/openai.json</code> 的 tools，用自己的 Key 调 LLM；
+      LLM 返回 tool_call 后交给 <code>/api/skills/execute</code> 执行核心算法。
+      若服务商未开放浏览器 CORS，可改用下面的「模拟一次 tool_call」。
+    </p>
+
+    <div class="grid3">
+      <label>API Base<input id="baseUrl" value="https://api.openai.com/v1"></label>
+      <label>Model<input id="model" value="gpt-4o-mini"></label>
+      <label>API Key<input id="apiKey" type="password" placeholder="sk-..."></label>
+    </div>
+
+    <label style="margin-top:12px">问题
+      <textarea id="question">帮我看看这批差异基因，画一张合适的图并解释关键统计。</textarea>
+    </label>
+
+    <div class="btn-row">
+      <button id="llmBtn" class="btn primary">运行 LLM</button>
+      <button id="mockBtn" class="btn ghost">模拟一次 tool_call</button>
+    </div>
+    <pre id="llmOutput" class="output">等待运行…</pre>
+  </section>
+</main>
+
+<script>
+const state = { chartType: "volcano", mode: "2d" };
+
+const samples = {
+  volcano: {
+    log2FoldChange: [3.2, 2.4, 1.8, -2.9, -1.6, 0.4, 0.1, -0.3, 2.1, -2.2, 0.05, 1.2],
+    padj: [0.0001, 0.001, 0.01, 0.0005, 0.02, 0.4, 0.8, 0.6, 0.003, 0.004, 0.9, 0.03],
+    labels: ["TP53","MDM2","BAX","CDKN1A","GADD45A","ACTB","GAPDH","RPLP0","BBC3","PTEN","TUBB","CCND1"],
+  },
+  embedding: {
+    coords: [
+      [1.2, 0.8, 0.4], [1.5, 1.1, 0.2], [0.9, 0.6, 0.7], [1.1, 1.4, 0.5],
+      [-1.3, 0.4, 1.1], [-1.6, 0.7, 0.9], [-1.1, 0.2, 1.3], [-1.4, 0.9, 1.0],
+      [0.2, -1.3, -0.8], [0.4, -1.6, -0.6], [-0.1, -1.1, -1.0], [0.6, -1.4, -0.5],
+    ],
+    groups: ["A","A","A","A","B","B","B","B","C","C","C","C"],
+    labels: Array.from({length:12}, (_, i) => "S" + (i + 1)),
+  },
+  heatmap: {
+    matrix: [
+      [1.2, 1.4, 0.8, 1.1, 1.3],
+      [-1.1, -1.3, -0.9, -1.2, -1.0],
+      [0.4, 0.2, 0.6, 0.1, 0.5],
+      [-0.6, -0.4, -0.7, -0.5, -0.3],
+      [1.0, 0.9, 1.1, 1.2, 0.8],
+    ],
+    row_labels: ["G1","G2","G3","G4","G5"],
+    col_labels: ["S1","S2","S3","S4","S5"],
+  },
+  network: {
+    nodes: [
+      { id: "1", label: "ATM", kind: "gene", x: 100, y: 80 },
+      { id: "2", label: "TP53", kind: "gene", x: 220, y: 140 },
+      { id: "3", label: "MDM2", kind: "gene", x: 360, y: 100 },
+      { id: "4", label: "CDKN1A", kind: "gene", x: 220, y: 250 },
+      { id: "5", label: "BAX", kind: "gene", x: 120, y: 330 },
+      { id: "6", label: "BBC3", kind: "gene", x: 230, y: 350 },
+      { id: "7", label: "PTEN", kind: "gene", x: 50, y: 200 },
+      { id: "8", label: "AKT1", kind: "gene", x: 350, y: 230 },
+      { id: "9", label: "GADD45A", kind: "gene", x: 320, y: 330 },
+      { id: "10", label: "CCND1", kind: "gene", x: 440, y: 180 },
+      { id: "11", label: "BCL2", kind: "gene", x: 110, y: 430 },
+      { id: "12", label: "CASP9", kind: "gene", x: 50, y: 390 },
+    ],
+    edges: [
+      { source: "1", target: "2", subtype: "activation" },
+      { source: "2", target: "3", subtype: "expression" },
+      { source: "3", target: "2", subtype: "inhibition" },
+      { source: "2", target: "4", subtype: "activation" },
+      { source: "2", target: "5", subtype: "activation" },
+      { source: "2", target: "6", subtype: "activation" },
+      { source: "7", target: "8", subtype: "inhibition" },
+      { source: "8", target: "3", subtype: "activation" },
+      { source: "2", target: "9", subtype: "activation" },
+      { source: "10", target: "4", subtype: "inhibition" },
+      { source: "5", target: "11", subtype: "inhibition" },
+      { source: "5", target: "12", subtype: "activation" },
+    ],
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+
+function payloadFor() {
+  const sample = samples[state.chartType];
+  return {
+    chart_type: state.chartType,
+    mode: state.mode,
+    data: JSON.parse(JSON.stringify(sample)),
+    title: {
+      volcano: "Volcano", embedding: "Embedding", heatmap: "Heatmap",
+      network: "p53 signaling (demo subgraph)",
+    }[state.chartType],
+  };
+}
+
+function renderSpec(spec) {
+  const layout = {
+    title: { text: spec.encoding && spec.encoding.title ? spec.encoding.title : spec.chart_type,
+      font: { size: 16, color: "#1A1D23" } },
+    paper_bgcolor: "rgba(0,0,0,0)",
+    plot_bgcolor: "rgba(0,0,0,0)",
+    font: { family: "Inter, system-ui, sans-serif", color: "#3D4452" },
+    margin: { l: 56, r: 24, t: 48, b: 48 },
+    legend: { orientation: "h", y: -0.18 },
+  };
+  if (spec.mode === "3d") {
+    layout.scene = {
+      xaxis: { title: "dim1", gridcolor: "#E5E7EB" },
+      yaxis: { title: "dim2", gridcolor: "#E5E7EB" },
+      zaxis: { title: "dim3", gridcolor: "#E5E7EB" },
+      bgcolor: "rgba(0,0,0,0)",
+    };
+  } else if (spec.chart_type === "network") {
+    // 网络图已由服务端算好坐标：隐藏坐标轴，并锁 1:1 比例防止布局被拉伸。
+    layout.xaxis = { visible: false, showgrid: false, zeroline: false, fixedrange: true };
+    layout.yaxis = { visible: false, showgrid: false, zeroline: false, fixedrange: true, scaleanchor: "x", scaleratio: 1 };
+    layout.hovermode = "closest";
+    layout.margin = { l: 16, r: 16, t: 48, b: 16 };
+  } else {
+    layout.xaxis = { title: spec.encoding ? spec.encoding.x : "", gridcolor: "#E5E7EB", zerolinecolor: "#D1D5DB" };
+    layout.yaxis = { title: spec.encoding ? spec.encoding.y : "", gridcolor: "#E5E7EB", zerolinecolor: "#D1D5DB" };
+  }
+  Plotly.react("chart", spec.data.traces, layout, { responsive: true, displaylogo: false });
+  const stats = spec.stats ? JSON.stringify(spec.stats) : "{}";
+  $("specMeta").textContent = `chart_type=${spec.chart_type} · mode=${spec.mode} · ${stats}`;
+}
+
+async function renderNative() {
+  $("hint").textContent = "渲染中…";
+  try {
+    const response = await fetch("/api/viz/render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payloadFor()),
+    });
+    const body = await response.json();
+    if (!response.ok || !body.success) throw new Error(JSON.stringify(body.error || body));
+    renderSpec(body.data);
+    $("hint").textContent = body.data.warnings && body.data.warnings.length
+      ? body.data.warnings.join(" ")
+      : "渲染完成。";
+  } catch (error) {
+    $("hint").textContent = "渲染失败：" + error.message;
+  }
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  document.querySelectorAll("#modeSeg button").forEach((button) => {
+    button.classList.toggle("on", button.dataset.mode === mode);
+  });
+  const twoDOnly = state.chartType === "volcano" || state.chartType === "network";
+  const threeD = document.querySelector('#modeSeg button[data-mode="3d"]');
+  threeD.disabled = twoDOnly;
+  if (twoDOnly && mode === "3d") {
+    state.mode = "2d";
+    threeD.classList.remove("on");
+    document.querySelector('#modeSeg button[data-mode="2d"]').classList.add("on");
+  }
+  $("dbBtn").hidden = state.chartType !== "network";
+  $("hint").textContent = state.chartType === "volcano"
+    ? "火山图固定 2D：3D 不增加信息，服务端也会自动降级。"
+    : state.chartType === "network"
+      ? "网络图固定 2D：可用 KEGG 坐标作种子，auto 会在种子不达标时切力导向。"
+      : "3D 适合嵌入散点与热图曲面。";
+}
+
+async function loadFromDb() {
+  return pickPathway("hsa04115", "p53 signaling pathway");
+}
+
+// --------------------------------------------------------------------------
+// 检索 → 拓扑：/api/search 拿候选，/api/viz/network/{id} 取该通路的真实拓扑
+// --------------------------------------------------------------------------
+async function searchPathways() {
+  const query = $("searchInput").value.trim();
+  const box = $("hits");
+  if (query.length < 2) {
+    box.innerHTML = '<span class="status">至少输入 2 个字符（服务端会返回 422）。</span>';
+    return;
+  }
+  box.innerHTML = '<span class="status">检索中…</span>';
+  try {
+    const response = await fetch(
+      `/api/search?q=${encodeURIComponent(query)}&limit=12`
+    );
+    const body = await response.json();
+    if (!response.ok || !body.success) {
+      throw new Error(body.error ? body.error.message : JSON.stringify(body));
+    }
+    const hits = body.data || [];
+    box.innerHTML = "";
+    if (!hits.length) {
+      box.innerHTML =
+        '<span class="status">没有命中。当前库只导入了部分通路，可试 hsa04115 / apoptosis / cell cycle。</span>';
+      return;
+    }
+    for (const hit of hits) {
+      const button = document.createElement("button");
+      button.className = "hit";
+      button.type = "button";
+      // 用 textContent 而不是 innerHTML：名称来自数据库（KEGG 标题），
+      // 拼进 innerHTML 等于把外部文本当标记解析。
+      const title = document.createElement("strong");
+      title.textContent = hit.name || hit.id;
+      const meta = document.createElement("span");
+      meta.textContent =
+        `${hit.id} · score ${hit.score} · ${hit.gene_count ?? 0} genes` +
+        (hit.category ? ` · ${hit.category}` : "");
+      button.append(title, meta);
+      button.addEventListener("click", () => pickPathway(hit.id, hit.name));
+      box.appendChild(button);
+    }
+    $("hint").textContent = `命中 ${hits.length} 条，点击任一条加载它的拓扑网络。`;
+  } catch (error) {
+    box.innerHTML = `<span class="status">检索失败：${error.message}</span>`;
+  }
+}
+
+// 检索 → 关系图：/api/viz/search-graph
+// 一次把整批命中画成"通路相似度图"：节点大小/透明度/标签优先级都由 BM25
+// 分数决定（相关性守恒，P1.1），边是通路之间的基因重叠 Jaccard。
+async function drawSearchGraph() {
+  const query = $("searchInput").value.trim();
+  if (query.length < 2) {
+    $("hint").textContent = "至少输入 2 个字符（服务端会返回 422）。";
+    return;
+  }
+  $("hint").textContent = "生成关系图…";
+  try {
+    const response = await fetch(
+      `/api/viz/search-graph?q=${encodeURIComponent(query)}&limit=12`
+    );
+    const body = await response.json();
+    if (!response.ok || !body.success) {
+      throw new Error(body.error ? body.error.message : JSON.stringify(body));
+    }
+    state.chartType = "network";
+    $("chartType").value = "network";
+    setMode("2d");
+    renderSpec(body.data);
+    const stats = body.data.stats;
+    const rho = stats.salience_spearman === null ? "—" : stats.salience_spearman;
+    // 质量门可能在"一条边都没有"时把它降级成条形图（P1.3）。用户点的是
+    // 「画成关系图」，必须当场说清为什么拿到的不是关系图。
+    const summary = body.data.chart_type === "bar"
+      ? `${stats.node_count} 条通路之间没有基因重叠，关系图没有边可画；` +
+        "已降级为按相关性排序的条形图"
+      : `${stats.node_count} 条通路 / ${stats.edge_count} 条基因重叠边 · ` +
+        `相关性守恒 ρ=${rho}（${stats.salience_status}）` +
+        // P1.4：第二次点「画成关系图」时告诉用户"这不是重排，是沿用了上次的位置"，
+        // 否则他会以为是数据变了。
+        (stats.layout_stability === "incremental" && stats.drift_cost !== null
+          ? ` · 沿用上次布局（漂移 ${stats.drift_cost.toFixed(3)}）`
+          : "");
+    $("hint").textContent = body.data.warnings && body.data.warnings.length
+      ? `${summary} · ${body.data.warnings.join(" ")}`
+      : summary;
+  } catch (error) {
+    $("hint").textContent = "关系图生成失败：" + error.message;
+  }
+}
+
+async function pickPathway(pathwayId, label) {
+  state.chartType = "network";
+  $("chartType").value = "network";
+  setMode("2d");
+  $("hint").textContent = `加载 ${pathwayId} 拓扑…`;
+  $("specMeta").textContent = `正在加载 ${label || pathwayId}`;
+  try {
+    const response = await fetch(
+      `/api/viz/network/${encodeURIComponent(pathwayId)}?layout=auto&iterations=120`
+    );
+    const body = await response.json();
+    if (!response.ok || !body.success) {
+      throw new Error(body.error ? body.error.message : JSON.stringify(body));
+    }
+    renderSpec(body.data);
+    $("hint").textContent = body.data.warnings && body.data.warnings.length
+      ? body.data.warnings.join(" ")
+      : `${pathwayId} 拓扑已渲染（${body.data.stats.node_count} 节点 / ${body.data.stats.edge_count} 边）。`;
+  } catch (error) {
+    $("hint").textContent =
+      "加载失败：" + error.message +
+      "（可先运行 python -m sources.kegg " + pathwayId + " --no-proxy 导入拓扑）";
+  }
+}
+
+async function showSkill() {
+  $("llmOutput").textContent = "读取 skill…";
+  try {
+    const [toolsRes, promptRes] = await Promise.all([
+      fetch("/api/skills/openai.json").then((response) => response.json()),
+      fetch("/api/skills/prompt.md").then((response) => response.json()),
+    ]);
+    $("llmOutput").textContent = JSON.stringify({
+      tools: toolsRes.data.tools,
+      prompt: promptRes.data.prompt,
+    }, null, 2);
+  } catch (error) {
+    $("llmOutput").textContent = "读取失败：" + error.message;
+  }
+}
+
+async function executeTool(name, args) {
+  const response = await fetch("/api/skills/execute", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, arguments: args }),
+  });
+  const body = await response.json();
+  if (!response.ok || !body.success) throw new Error(JSON.stringify(body.error || body));
+  if (body.data.result && body.data.result.data && body.data.result.data.traces) {
+    renderSpec(body.data.result);
+  }
+  return body.data.result;
+}
+
+async function runLLM() {
+  const baseUrl = $("baseUrl").value.replace(/\/$/, "");
+  const model = $("model").value.trim();
+  const apiKey = $("apiKey").value.trim();
+  const question = $("question").value.trim();
+  if (!apiKey || !model) {
+    $("llmOutput").textContent = "请填写 API Base、Model 与 API Key。Key 只在浏览器内存中使用。";
+    return;
+  }
+  $("llmOutput").textContent = "调用大模型…";
+
+  try {
+    const toolsBody = await fetch("/api/skills/openai.json").then((response) => response.json());
+    const promptBody = await fetch("/api/skills/prompt.md").then((response) => response.json());
+    const messages = [
+      { role: "system", content: promptBody.data.prompt },
+      { role: "user", content: question },
+    ];
+
+    for (let step = 0; step < 5; step += 1) {
+      const response = await fetch(baseUrl + "/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
+        body: JSON.stringify({ model, messages, tools: toolsBody.data.tools, tool_choice: "auto" }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(JSON.stringify(body));
+      const message = body.choices[0].message;
+      messages.push(message);
+
+      if (!message.tool_calls || !message.tool_calls.length) {
+        $("llmOutput").textContent = message.content || "(空回答)";
+        return;
+      }
+
+      for (const call of message.tool_calls) {
+        let args = {};
+        try { args = JSON.parse(call.function.arguments || "{}"); } catch (_) { args = {}; }
+        const result = await executeTool(call.function.name, args);
+        messages.push({
+          role: "tool",
+          tool_call_id: call.id,
+          content: JSON.stringify(result),
+        });
+      }
+      $("llmOutput").textContent = "已执行工具，继续对话…（第 " + (step + 1) + " 轮）";
+    }
+    $("llmOutput").textContent = "达到最大轮数仍未得到最终回答。";
+  } catch (error) {
+    $("llmOutput").textContent =
+      "调用失败：" + error.message +
+      "\n\n若为 CORS 错误，说明该服务商不允许浏览器直连；可改用「模拟一次 tool_call」验证服务端 Skill。";
+  }
+}
+
+async function runMock() {
+  $("llmOutput").textContent = "模拟 tool_call：render_chart(embedding, 3d)…";
+  try {
+    const result = await executeTool("render_chart", {
+      chart_type: "embedding",
+      mode: "3d",
+      data: samples.embedding,
+      title: "Embedding (3D)",
+    });
+    $("llmOutput").textContent = JSON.stringify({
+      tool: "render_chart",
+      arguments: { chart_type: "embedding", mode: "3d" },
+      result_stats: result.stats,
+    }, null, 2);
+  } catch (error) {
+    $("llmOutput").textContent = "执行失败：" + error.message;
+  }
+}
+
+$("renderBtn").addEventListener("click", renderNative);
+$("dbBtn").addEventListener("click", loadFromDb);
+$("skillBtn").addEventListener("click", showSkill);
+$("searchBtn").addEventListener("click", searchPathways);
+$("graphBtn").addEventListener("click", drawSearchGraph);
+$("searchInput").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") searchPathways();
+});
+$("llmBtn").addEventListener("click", runLLM);
+$("mockBtn").addEventListener("click", runMock);
+$("chartType").addEventListener("change", (event) => {
+  state.chartType = event.target.value;
+  setMode(state.mode);
+  renderNative();
+});
+document.querySelectorAll("#modeSeg button").forEach((button) => {
+  button.addEventListener("click", () => {
+    setMode(button.dataset.mode);
+    renderNative();
+  });
+});
+setMode("2d");
+renderNative();
+searchPathways();
+</script>
+</body>
+</html>

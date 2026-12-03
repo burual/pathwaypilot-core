@@ -6,6 +6,7 @@
 与 service_protocols.py 正交：BaseService 负责「实现侧的横切关注点」，
 Protocol 负责「调用侧的接口契约」。
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +31,7 @@ __all__ = [
     "service_error_handler",
 ]
 
-T = TypeVar("T")   # 实体类型
+T = TypeVar("T")  # 实体类型
 ID = TypeVar("ID")  # 主键类型
 
 _module_logger = logging.getLogger("service")
@@ -135,14 +136,17 @@ def service_error_handler(
                     result = await f(*args, **kwargs)
                 except ServiceError as exc:
                     _logger_of(args).warning(
-                        "%s failed in %.1fms: %s", label,
-                        (time.perf_counter() - t0) * 1000, exc.message,
+                        "%s failed in %.1fms: %s",
+                        label,
+                        (time.perf_counter() - t0) * 1000,
+                        exc.message,
                     )
                     raise
                 except Exception as exc:
                     _logger_of(args).exception(
                         "%s raised unexpected error in %.1fms",
-                        label, (time.perf_counter() - t0) * 1000,
+                        label,
+                        (time.perf_counter() - t0) * 1000,
                     )
                     if wrap_unexpected:
                         raise ServiceError(f"{label} failed: {exc}") from exc
@@ -162,21 +166,22 @@ def service_error_handler(
                 result = f(*args, **kwargs)
             except ServiceError as exc:
                 _logger_of(args).warning(
-                    "%s failed in %.1fms: %s", label,
-                    (time.perf_counter() - t0) * 1000, exc.message,
+                    "%s failed in %.1fms: %s",
+                    label,
+                    (time.perf_counter() - t0) * 1000,
+                    exc.message,
                 )
                 raise
             except Exception as exc:
                 _logger_of(args).exception(
                     "%s raised unexpected error in %.1fms",
-                    label, (time.perf_counter() - t0) * 1000,
+                    label,
+                    (time.perf_counter() - t0) * 1000,
                 )
                 if wrap_unexpected:
                     raise ServiceError(f"{label} failed: {exc}") from exc
                 raise
-            _logger_of(args).log(
-                level, "%s ok in %.1fms", label, (time.perf_counter() - t0) * 1000
-            )
+            _logger_of(args).log(level, "%s ok in %.1fms", label, (time.perf_counter() - t0) * 1000)
             return result
 
         return sync_wrapper
@@ -251,7 +256,7 @@ class SimpleTTLCache:
         if expire_at and expire_at < time.time():
             self._data.pop(key, None)
             return _MISS  # 已过期
-        return value      # 命中：value 可能是 None
+        return value  # 命中：value 可能是 None
 
     def set(self, key: str, value: Any, ttl: int | None = None) -> None:
         expire_at = (time.time() + ttl) if ttl else 0.0
@@ -286,6 +291,13 @@ class BaseService(Generic[T, ID], ABC):
     enable_cache: bool = False
     #: 默认缓存 TTL（秒）
     cache_ttl: int = 60
+    #: 写操作（create/update/delete）需要失效的缓存域。
+    #:
+    #: 默认只失效 "list"（列表/分页）。**检索型服务必须扩展这一项**：检索结果
+    #: 是按 query 缓存的，写操作不动它就会出现「刚改完还能搜到旧名字」的脏读，
+    #: 且脏窗口可长达 cache_ttl（SearchService 是 120s）。
+    #: 例：SearchService 声明 `("list", "search")`。
+    write_invalidates: tuple[str, ...] = ("list",)
 
     def __init__(
         self,
@@ -328,8 +340,8 @@ class BaseService(Generic[T, ID], ABC):
             return _MISS
         result = self._cache.get(key)
         if result is _MISS:
-            return _MISS     # 显式传哨兵：未命中 ≠ None
-        return result        # 命中：原样返回，None 也照返回
+            return _MISS  # 显式传哨兵：未命中 ≠ None
+        return result  # 命中：原样返回，None 也照返回
 
     def cache_set(self, key: str, value: Any, ttl: Optional[int] = None) -> None:
         if self.enable_cache:
@@ -347,6 +359,11 @@ class BaseService(Generic[T, ID], ABC):
         deleter = getattr(self._cache, "delete_prefix", None)
         if callable(deleter):
             deleter(prefix)
+
+    def _invalidate_scopes(self, scopes: tuple[str, ...] | list[str]) -> None:
+        """按 `write_invalidates` 声明的域批量失效（写操作统一走这里）。"""
+        for scope in scopes:
+            self._invalidate_scope(scope)
 
     # -------------------------------- CRUD 模板 ------------------------------ #
     @service_error_handler
@@ -372,10 +389,29 @@ class BaseService(Generic[T, ID], ABC):
         return items
 
     @service_error_handler
+    def paginate(self, *, limit: int, offset: int = 0, **filters: Any) -> Any:
+        """分页查询：返回带 total / page / pages 的分页结果。
+
+        ⚠️ 与 `list()` 共用 "list" 失效域 —— 这样 `create/update/delete` 里
+        那句 `_invalidate_scope("list")` 会一并清掉分页缓存，避免写后还命中
+        旧分页快照（否则列表接口看不到刚新增的行）。两者 key 不同
+        （paginate 多了 limit/offset 段），不会互相误伤。
+        """
+        key = self.cache_key(
+            "list", limit, offset, *(f"{k}={v}" for k, v in sorted(filters.items()))
+        )
+        cached = self.cache_get(key)
+        if cached is not _MISS:
+            return cached
+        page = self._query_page(filters, limit=limit, offset=offset)
+        self.cache_set(key, page, self.cache_ttl)
+        return page
+
+    @service_error_handler
     def create(self, payload: Mapping[str, Any]) -> T:
         data = self._validate_create(payload)
         entity = self._persist(data)
-        self._invalidate_scope("list")
+        self._invalidate_scopes(self.write_invalidates)
         return entity
 
     @service_error_handler
@@ -386,7 +422,7 @@ class BaseService(Generic[T, ID], ABC):
         data = self._validate_update(entity_id, payload, current)
         entity = self._persist_update(entity_id, data, current)
         self.cache_delete(self.cache_key("get", entity_id))
-        self._invalidate_scope("list")
+        self._invalidate_scopes(self.write_invalidates)
         return entity
 
     @service_error_handler
@@ -396,7 +432,7 @@ class BaseService(Generic[T, ID], ABC):
             raise NotFoundError(f"{self.entity_name} not found: {entity_id!r}")
         removed = self._remove(entity_id, current)
         self.cache_delete(self.cache_key("get", entity_id))
-        self._invalidate_scope("list")
+        self._invalidate_scopes(self.write_invalidates)
         return bool(removed)
 
     # --------------------- 数据层钩子：子类必须覆写 ---------------------------- #
@@ -405,6 +441,15 @@ class BaseService(Generic[T, ID], ABC):
 
     def _query(self, filters: Mapping[str, Any]) -> list[T]:
         raise NotImplementedError(f"{type(self).__name__}._query() 必须实现")
+
+    def _query_page(self, filters: Mapping[str, Any], *, limit: int, offset: int) -> Any:
+        """分页查询钩子（可选覆写）。
+
+        默认不实现：纯「列表型」服务（如 SearchService）未必需要分页。
+        返回一个分页结构（通常即 `schemas.Page[T]`），`BaseService.paginate`
+        会把它原样缓存并透传给路由层。
+        """
+        raise NotImplementedError(f"{type(self).__name__}._query_page() 必须实现")
 
     def _persist(self, data: Mapping[str, Any]) -> T:
         raise NotImplementedError(f"{type(self).__name__}._persist() 必须实现")

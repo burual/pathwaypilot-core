@@ -14,6 +14,7 @@
 ⚠️ 这里不打真实数据库：OpenAPI 生成与 /docs 渲染都不碰 DB，所以本文件**不带
    `integration` 标记**，会随 pre-commit 快子集一起跑。
 """
+
 from __future__ import annotations
 
 import inspect
@@ -28,15 +29,31 @@ from app.main import create_app
 from app.openapi_models import ApiEnvelope
 from app.routes.genes import GeneCreateRequest, GeneUpdateRequest
 from app.routes.genes import router as genes_router
+from app.routes.search import router as search_router
+from app.routes.skills import ExecuteRequest
+from app.routes.skills import router as skills_router
+from app.routes.viz import router as viz_router
 from schemas import AnalysisSchema, GeneSchema, PathwaySchema
 from utils.response import ApiResponse
+from viz.capabilities import RenderChartParams
+from viz.spec import VizSpec
 
 #: 需要被文档化的输出模型（`app/routes/genes.py` 的 responses 引用它们，
 #: 因此会出现在 `components.schemas`，其字段说明也就会出现在 /docs）。
-OUTPUT_MODELS: list[type[BaseModel]] = [GeneSchema, PathwaySchema, AnalysisSchema]
+OUTPUT_MODELS: list[type[BaseModel]] = [
+    GeneSchema,
+    PathwaySchema,
+    AnalysisSchema,
+    VizSpec,
+]
 
 #: 需要被文档化的请求模型。
-REQUEST_MODELS: list[type[BaseModel]] = [GeneCreateRequest, GeneUpdateRequest]
+REQUEST_MODELS: list[type[BaseModel]] = [
+    GeneCreateRequest,
+    GeneUpdateRequest,
+    RenderChartParams,
+    ExecuteRequest,
+]
 
 ALL_MODELS = [*REQUEST_MODELS, *OUTPUT_MODELS]
 
@@ -98,6 +115,9 @@ def _all_api_routes() -> list[APIRoute]:
     `test_route_collection_covers_every_operation` 交叉校验兜住。
     """
     own = [r for r in genes_router.routes if isinstance(r, APIRoute)]
+    own += [r for r in search_router.routes if isinstance(r, APIRoute)]
+    own += [r for r in viz_router.routes if isinstance(r, APIRoute)]
+    own += [r for r in skills_router.routes if isinstance(r, APIRoute)]
     return [*own, *_app_level_routes()]
 
 
@@ -264,7 +284,9 @@ def test_envelope_model_matches_runtime_typeddict() -> None:
     runtime = set(ApiResponse.__annotations__)
 
     # Assert
-    assert documented == runtime, f"信封字段不一致：仅文档有 {documented - runtime}，仅运行时有 {runtime - documented}"
+    assert documented == runtime, (
+        f"信封字段不一致：仅文档有 {documented - runtime}，仅运行时有 {runtime - documented}"
+    )
 
 
 # --------------------------------------------------------------------------- #

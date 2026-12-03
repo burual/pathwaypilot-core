@@ -16,6 +16,7 @@
 ⚠️ 仓库约定：`tests/` 下**不要新增第二个 conftest.py**。落地时请把下面的
    "可运行性桥接" 与 fixture 段落**合并**进仓库已有的 `tests/conftest.py`。
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -71,7 +72,7 @@ def _install_module(name: str, source: str, package: str | None = None) -> Modul
 # --------------------------------------------------------------------------- #
 # 1. 数据层桩：db_models / schemas（字段与 repositories/* 的用法一一对应）
 # --------------------------------------------------------------------------- #
-_DB_MODELS_STUB = '''
+_DB_MODELS_STUB = """
 from datetime import datetime
 from sqlalchemy import DateTime, Integer, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -106,9 +107,9 @@ class Analysis(Base):
     dataset: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="done")
-'''
+"""
 
-_SCHEMAS_STUB = '''
+_SCHEMAS_STUB = """
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
@@ -139,7 +140,7 @@ class AnalysisSchema(_OrmBase):
     dataset: str
     created_at: datetime | None = None
     status: str = "done"
-'''
+"""
 
 if not _module_available("db_models"):
     _install_module("db_models", _DB_MODELS_STUB)
@@ -374,14 +375,23 @@ def fake_search_repository() -> Any:
             self.calls.append(("get_pathway", pathway_id))
             return self.pathways.get(pathway_id)
 
+        def get_pathways(self, pathway_ids: list[str]) -> list[dict]:
+            self.calls.append(("get_pathways", list(pathway_ids)))
+            return [self.pathways[pid] for pid in pathway_ids if pid in self.pathways]
+
         def search(self, **filters: Any) -> list[dict]:
             self.calls.append(("search", dict(filters)))
-            return [row for row in self.pathways.values()
-                    if all(str(row.get(k)) == str(v) for k, v in filters.items())]
+            return [
+                row
+                for row in self.pathways.values()
+                if all(str(row.get(k)) == str(v) for k, v in filters.items())
+            ]
 
-        def rank(self, query: str) -> list[tuple[str, float]]:
+        def rank(self, query: str, limit: int = 50) -> list[tuple[str, float]]:
+            # 必须接受并**遵守** limit：真实实现（PathwaySearchRepository.rank）
+            # 是带 LIMIT 的 SQL，替身若忽略它，就测不出「服务层是否把 limit 传下来」。
             self.calls.append(("rank", query))
-            return list(self.ranked)
+            return list(self.ranked)[:limit]
 
         def create(self, data: dict) -> dict:
             self.calls.append(("create", dict(data)))
@@ -456,10 +466,9 @@ def _build_reference_app() -> Any:
             items = svc.list(limit=limit)
         except ServiceError as exc:
             return _service_error_response(exc)
-        return list_response([
-            item.model_dump() if hasattr(item, "model_dump") else dict(item)
-            for item in items
-        ])
+        return list_response(
+            [item.model_dump() if hasattr(item, "model_dump") else dict(item) for item in items]
+        )
 
     @app.post("/api/analyses")
     def create_analysis(payload: dict, svc: Any = Depends(get_analysis_service)) -> Any:
@@ -616,6 +625,7 @@ def db_query(db_engine: Any) -> Any:
     拿着一个开着的读事务再去发 HTTP 写请求，轻则读到旧快照、重则
     `database is locked`。凡是「发完请求再查库」的场景，一律用新会话查一次就走。
     """
+
     def _query(stmt: Any) -> list[Any]:
         session = _session_for(db_engine)
         try:
@@ -637,9 +647,7 @@ def client(db_engine: Any) -> Iterator[Any]:
     不清的话，上一个用例缓存住的实体（含已删除、已改名的）会泄漏到下一个用例，
     典型症状是「单跑绿、全跑红」。
     """
-    testclient = pytest.importorskip(
-        "fastapi.testclient", reason="集成测试需要 fastapi + httpx"
-    )
+    testclient = pytest.importorskip("fastapi.testclient", reason="集成测试需要 fastapi + httpx")
     from app.db import get_db
     from app.deps import reset_shared_cache
     from app.main import create_app

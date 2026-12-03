@@ -72,6 +72,8 @@ extend-exclude = [
     # 不是产品代码：里面刻意用宽松异常、动态 dict、临时路径。留在门禁面里
     # 只会制造噪音（09-17 实测 +10 条 ruff 错 / +4 条 mypy 错），故与 build/dist 同理排除。
     "_probe",
+    # 测试自己生成的临时工程（循环依赖用例会在里面建假包），不是源码。
+    ".pytest_tmp",
     "**/*.md",
 ]
 
@@ -137,7 +139,7 @@ ignore = [
 "example_gene_service.py" = ["F401"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "db_models", "repositories", "schemas", "tests", "utils", "viz"]
+known-first-party = ["app", "db_models", "repositories", "schemas", "sources", "tests", "utils", "viz"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -169,7 +171,7 @@ line-ending = "auto"
 python_version = "3.12"
 files = ["."]
 # _probe/ 同 ruff：一次性测量工装，非产品代码（理由见 tool.ruff.extend-exclude 处注释）
-exclude = '(^|/)(htmlcov|\.git_rescue|\.workbuddy|build|dist|_probe)/'
+exclude = '(^|/)(htmlcov|\.git_rescue|\.workbuddy|build|dist|_probe|\.pytest_tmp)/'
 
 # 渐进式：先保证「真类型错误」为 0，不追求 strict。
 # ⚠️ 2026-09-15 实测过 `strict = true` 的代价，并**决定暂不开启**：
@@ -221,6 +223,7 @@ module = [
     "test_routes",
     "test_services",
     "test_utils",
+    "test_viz_spec",
     "test_viz_volcano",
 ]
 # conftest 用 sys.modules 注入桩模块、动态 patch；测试里的替身类型必然不满

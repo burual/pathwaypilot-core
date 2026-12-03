@@ -11,6 +11,7 @@
     FastAPI 对 tags 是**合并而非覆盖**（实测 router=['genes'] + route=['genes']
     会得到 ['genes', 'genes']），重复会让 /docs 侧栏出现同名分组两份。
 """
+
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -36,7 +37,7 @@ from app.routes.genes_docs import (
     UPDATE_DESC,
 )
 from example_gene_service import GeneService
-from utils.response import created, list_response, success
+from utils.response import created, success
 
 __all__ = ["GeneCreateRequest", "GeneUpdateRequest", "router"]
 
@@ -161,7 +162,7 @@ def create_gene(payload: GeneCreateRequest, svc: ServiceDep) -> Any:
     "",
     tags=[TAG],
     summary="分页查询基因列表",
-    response_description="查询成功，data 为基因对象数组，meta.count 为本页条数",
+    response_description="查询成功，data 为分页信封（items 为本页基因，total 为总命中数）",
     description=LIST_DESC,
     responses={**OK_LIST, **QUERY_ERROR},
 )
@@ -180,13 +181,15 @@ def list_genes(
     limit: Annotated[
         int, Query(ge=1, le=200, description="返回条数上限，1–200。", examples=[20])
     ] = 20,
-    offset: Annotated[
-        int, Query(ge=0, description="跳过的条数，用于翻页。", examples=[0])
-    ] = 0,
+    offset: Annotated[int, Query(ge=0, description="跳过的条数，用于翻页。", examples=[0])] = 0,
 ) -> Any:
-    """列表。未给的过滤条件由 repository 自动忽略（None 不作为等值条件）。"""
-    items = svc.list(symbol=symbol, pathway_id=pathway_id, limit=limit, offset=offset)
-    return list_response([_as_dict(item) for item in items])
+    """列表（分页）。过滤条件未给时由 repository 自动忽略（None 不作为等值条件）。
+
+    返回 `Page[GeneSchema]`：`data.items` 为本页基因、`data.total` 为满足条件的总数
+    （不受 limit/offset 影响）、`data.page` / `data.pages` 供前端直接翻页。
+    """
+    page = svc.paginate(limit=limit, offset=offset, symbol=symbol, pathway_id=pathway_id)
+    return success(page, "ok")
 
 
 @router.get(

@@ -1,0 +1,50 @@
+{"qid": "q01", "text": "p53 signaling pathway", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04115 应排第 1", "notes": "标准名逐字输入，基线不该失手"}
+{"qid": "q02", "text": "oxidative phosphorylation", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa00190 排第 1", "notes": ""}
+{"qid": "q03", "text": "homologous recombination", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa03440 排第 1", "notes": ""}
+{"qid": "q04", "text": "mismatch repair", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa03430 排第 1", "notes": "与 hsa03420/03410 同属修复族，可当干扰项"}
+{"qid": "q05", "text": "tight junction", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04530 排第 1", "notes": "adherens/gap junction 是近邻干扰"}
+{"qid": "q06", "text": "ferroptosis", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04216 排第 1", "notes": ""}
+{"qid": "q07", "text": "sphingolipid metabolism", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa00600 排第 1", "notes": ""}
+{"qid": "q08", "text": "proteasome", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa03050 排第 1", "notes": "与 ubiquitin mediated proteolysis 有语义关联"}
+{"qid": "q09", "text": "gap junction", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04540 排第 1", "notes": ""}
+{"qid": "q10", "text": "DNA replication", "stratum": "exact", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa03030 排第 1", "notes": ""}
+{"qid": "q11", "text": "NF-kB signaling", "stratum": "alias", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04064（NF-kappa B）", "notes": "用户习惯写 NF-kB，库里是 NF-kappa B；连字符与希腊字母转写不一致"}
+{"qid": "q12", "text": "TGFb pathway", "stratum": "alias", "lang": "en", "label_source": "manual", "probe": "TGF-beta signaling", "expect": "hsa04350（TGF-beta）", "notes": "TGFb/TGFβ/TGF-beta 三种写法；BM25 预计零命中，是别名缺失的证例"}
+{"qid": "q13", "text": "JAK/STAT", "stratum": "alias", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04630 排第 1", "notes": "斜杠连接的两个词，测试分词是否把 JAK/STAT 当成一个词"}
+{"qid": "q14", "text": "NER", "stratum": "alias", "lang": "en", "label_source": "manual", "probe": "nucleotide excision repair", "expect": "hsa03420", "notes": "三字母缩写，库里没有 NER 字样；应暴露「别名表缺失」而不是硬凑结果"}
+{"qid": "q15", "text": "HR repair", "stratum": "alias", "lang": "en", "label_source": "manual", "probe": "homologous recombination", "expect": "hsa03440", "notes": "与 q03 同一目标、不同问法：考的是改写鲁棒性，不是覆盖率"}
+{"qid": "q16", "text": "ISR", "stratum": "alias", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04156（Integrated stress response）", "notes": "库里名字带 (ISR)，理论上可命中，验证缩写是否只在括号里也能被召回"}
+{"qid": "q17", "text": "Wnt/beta-catenin", "stratum": "alias", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04310（Wnt signaling）", "notes": "通路名只写 Wnt，beta-catenin 是机制别名"}
+{"qid": "q18", "text": "ECM-integrin adhesion", "stratum": "alias", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04510（Focal adhesion）为主", "notes": "用机制描述代替通路名：黏着斑=ECM-整合素黏附"}
+{"qid": "q19", "text": "how does a cell decide to die after DNA damage", "stratum": "functional", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04210（Apoptosis）、hsa04115（p53）为 2 分；04215/04217 可 1 分", "notes": "临床/教学用户的真实问法，不含任何通路名"}
+{"qid": "q20", "text": "repair of double strand breaks", "stratum": "functional", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa03440（HR）、hsa03450（NHEJ）都应 2 分", "notes": "一个问题对应两条通路，考多目标召回"}
+{"qid": "q21", "text": "receptor tyrosine kinase signaling", "stratum": "functional", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04012（ErbB）、hsa04014（Ras）为主", "notes": "RTK 是受体类别，库里的通路名都是具体配体"}
+{"qid": "q22", "text": "cell cycle checkpoints", "stratum": "functional", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04110 为 2 分", "notes": "checkpoint 是 cell cycle 通路内的子机制"}
+{"qid": "q23", "text": "inflammatory programmed necrosis", "stratum": "functional", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04217（Necroptosis）为 2 分", "notes": "不含 necroptosis 一词，考概念到术语的映射"}
+{"qid": "q24", "text": "how cells respond to low oxygen", "stratum": "functional", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04370（VEGF）为 1–2 分；语料无 HIF-1 通路，允许没有 2 分", "notes": "刻意保留一个「语料只有部分答案」的问法，看系统会不会硬凑满屏"}
+{"qid": "q25", "text": "ubiquitin tagging and protein degradation", "stratum": "functional", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04120、hsa03050 都 2 分", "notes": "两步机制分属两条通路"}
+{"qid": "q26", "text": "vesicle fusion with the plasma membrane", "stratum": "functional", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04130（SNARE）为 2 分", "notes": ""}
+{"qid": "q27", "text": "细胞凋亡", "stratum": "zh", "lang": "zh", "label_source": "manual", "probe": "apoptosis", "expect": "hsa04210 为 2 分，hsa04215 为 1 分", "notes": "中文标准译名；当前 BM25 对纯中文必然零命中"}
+{"qid": "q28", "text": "DNA 损伤修复", "stratum": "zh", "lang": "zh", "label_source": "manual", "probe": "DNA repair", "expect": "hsa03410/03420/03430/03440/03450/03460 均相关", "notes": "中英混写，ASCII 部分能否救回一点召回"}
+{"qid": "q29", "text": "脂肪酸氧化", "stratum": "zh", "lang": "zh", "label_source": "manual", "probe": "fatty acid degradation", "expect": "hsa00071 为 2 分", "notes": "中文习惯说「氧化」，英文库名是 degradation（beta-oxidation）"}
+{"qid": "q30", "text": "糖酵解", "stratum": "zh", "lang": "zh", "label_source": "manual", "probe": "glycolysis", "expect": "hsa00010 为 2 分", "notes": ""}
+{"qid": "q31", "text": "细胞周期", "stratum": "zh", "lang": "zh", "label_source": "manual", "probe": "cell cycle", "expect": "hsa04110 为 2 分", "notes": ""}
+{"qid": "q32", "text": "铁死亡", "stratum": "zh", "lang": "zh", "label_source": "manual", "probe": "ferroptosis", "expect": "hsa04216 为 2 分", "notes": "较新的中文译名，考术语表是否覆盖"}
+{"qid": "q33", "text": "紧密连接", "stratum": "zh", "lang": "zh", "label_source": "manual", "probe": "tight junction", "expect": "hsa04530 为 2 分", "notes": ""}
+{"qid": "q34", "text": "氧化磷酸化", "stratum": "zh", "lang": "zh", "label_source": "manual", "probe": "oxidative phosphorylation", "expect": "hsa00190 为 2 分", "notes": ""}
+{"qid": "q35", "text": "BRCA1", "stratum": "gene", "lang": "id", "label_source": "objective", "probe": null, "expect": "含 BRCA1 节点的通路自动判 2 分", "notes": "基因符号直接检索是临床最常见的入口；标注由节点表客观给出"}
+{"qid": "q36", "text": "PTEN", "stratum": "gene", "lang": "id", "label_source": "objective", "probe": null, "expect": "含 PTEN 节点的通路自动判 2 分", "notes": ""}
+{"qid": "q37", "text": "EGFR", "stratum": "gene", "lang": "id", "label_source": "objective", "probe": null, "expect": "含 EGFR 节点的通路自动判 2 分（7 条）", "notes": "金标较宽，主要测召回而不是排序"}
+{"qid": "q38", "text": "CDK1", "stratum": "gene", "lang": "id", "label_source": "objective", "probe": null, "expect": "含 CDK1 节点的通路自动判 2 分", "notes": ""}
+{"qid": "q39", "text": "STAT3", "stratum": "gene", "lang": "id", "label_source": "objective", "probe": null, "expect": "含 STAT3 节点的通路自动判 2 分（2 条）", "notes": ""}
+{"qid": "q40", "text": "GPX4", "stratum": "gene", "lang": "id", "label_source": "objective", "probe": null, "expect": "含 GPX4 节点的通路自动判 2 分（2 条）", "notes": "铁死亡标志基因，考跨通路联想"}
+{"qid": "q41", "text": "apoptosis", "stratum": "ambiguous", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04210 为 2 分；hsa04215（multiple species）为 1 分", "notes": "库里两条同名族通路，用户真正想看的是人类主通路"}
+{"qid": "q42", "text": "Hippo", "stratum": "ambiguous", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa04390 为 2 分；hsa04392（multiple species）为 1 分", "notes": "与 q41 同构，验证「species 变体不该抢主通路」这一条是否稳定"}
+{"qid": "q43", "text": "fatty acid", "stratum": "ambiguous", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa01212 为 2 分；00061/00062/00071/01040 为 1–2 分", "notes": "上义词，命中 5 条同族通路，考排序而非召回"}
+{"qid": "q44", "text": "virus", "stratum": "ambiguous", "lang": "en", "label_source": "manual", "probe": null, "expect": "hsa03264–03273 各 2 分，hsa03250（HIV）2 分", "notes": "8 条 Virion 通路，考「同样相关时如何排」"}
+{"qid": "q45", "text": "cell death", "stratum": "ambiguous", "lang": "en", "label_source": "manual", "probe": null, "expect": "04210/04215/04216/04217 均为 2 分", "notes": "跨 4 条死亡通路，没有单一正确答案"}
+{"qid": "q46", "text": "apoptpsis", "stratum": "noisy", "lang": "en", "label_source": "manual", "probe": "apoptosis", "expect": "意图是 hsa04210", "notes": "真实用户拼错；当前应零命中，用来量化「拼写容错」缺口"}
+{"qid": "q47", "text": "glycolisis", "stratum": "noisy", "lang": "en", "label_source": "manual", "probe": "glycolysis", "expect": "意图是 hsa00010", "notes": "同上，换一条高频拼错"}
+{"qid": "q48", "text": "signalng pathway", "stratum": "noisy", "lang": "en", "label_source": "manual", "probe": "signaling pathway", "expect": "约 14 条 signaling 通路，按与「泛 signaling」的相关度给分", "notes": "错字 + 极泛词：召回很宽，几乎没有排序信息，是精度压力测试"}
+{"qid": "q49", "text": "autophagy", "stratum": "unanswerable", "lang": "en", "label_source": "manual", "probe": null, "expect": "语料无自噬通路，全部候选应为 0", "notes": "不可答查询：正确行为是空结果或明确「无匹配」，不是拿溶酶体/蛋白降解通路凑数"}
+{"qid": "q50", "text": "自噬", "stratum": "unanswerable", "lang": "zh", "label_source": "manual", "probe": "autophagy", "expect": "同上，全部 0", "notes": "中文不可答，同时压测「零结果是否被静默吞掉」"}

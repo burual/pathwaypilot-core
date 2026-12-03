@@ -4,6 +4,7 @@
     repo = get_repository(GeneRepository, session)        # 传类
     repo = get_repository("gene", session)                # 传注册名
 """
+
 from __future__ import annotations
 
 from typing import Type, TypeVar
@@ -14,13 +15,23 @@ from repositories.analysis_repository import AnalysisRepository
 from repositories.base import BaseRepository
 from repositories.gene_repository import GeneRepository
 from repositories.pathway_repository import PathwayRepository
+from repositories.pathway_search_repository import PathwaySearchRepository
+from repositories.topology_repository import (
+    PathwayEdgeRepository,
+    PathwayNodeRepository,
+    PathwayTopologyRepository,
+)
 
 __all__ = [
     "REPOSITORY_REGISTRY",
     "AnalysisRepository",
     "BaseRepository",
     "GeneRepository",
+    "PathwayEdgeRepository",
+    "PathwayNodeRepository",
     "PathwayRepository",
+    "PathwaySearchRepository",
+    "PathwayTopologyRepository",
     "get_repository",
 ]
 
@@ -30,6 +41,7 @@ RepoT = TypeVar("RepoT", bound=BaseRepository)
 REPOSITORY_REGISTRY: dict[str, type[BaseRepository]] = {
     "gene": GeneRepository,
     "pathway": PathwayRepository,
+    "pathway_search": PathwaySearchRepository,
     "analysis": AnalysisRepository,
 }
 
