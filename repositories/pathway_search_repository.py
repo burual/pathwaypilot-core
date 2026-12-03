@@ -23,11 +23,11 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, Optional, Sequence
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from db_models import Pathway
+from db_models import Pathway, PathwayNode
 from repositories.base import BaseRepository
 from schemas import PathwaySchema
 
@@ -196,6 +196,39 @@ class PathwaySearchRepository(BaseRepository[Pathway, PathwaySchema]):
         if best <= 0:
             return [(str(row[0]), 0.0) for row in rows]
         return [(str(row[0]), round(raw / best, 4)) for row, raw in zip(rows, raws, strict=True)]
+
+    def rank_by_gene(self, symbol: str, limit: int = 50) -> list[tuple[str, float]]:
+        """基因符号通道：返回所有包含该基因符号的通路。
+
+        FTS 只索引 `pathways.name/category`，节点表里的 2262 个基因符号完全
+        不参与检索 —— 这是基线里 gene 层 6/6 零命中的直接原因。这里用精确
+        匹配（不是前缀）查 `pathway_nodes.name`，因为基因符号必须完全一致：
+        `STAT3` 不能命中 `STAT3B`，`EGFR` 不能命中 `EGR1`。
+
+        分数按「该通路里同名 entry 的数量」计数后归一到本批最高 1.0。同名
+        entry 在一个通路里可能有多条（KGML 复合节点），计数只是弱信号，
+        真正的排序由 RRF 融合时各通道的名次决定。无命中返回空列表。
+        """
+        key = (symbol or "").strip()
+        if not key or limit < 1:
+            return []
+        stmt = (
+            select(PathwayNode.pathway_id, func.count())
+            .where(func.upper(PathwayNode.name) == key.upper())
+            .group_by(PathwayNode.pathway_id)
+            .order_by(func.count().desc(), PathwayNode.pathway_id)
+            .limit(limit)
+        )
+        try:
+            rows = self.session.execute(stmt).all()
+        except OperationalError:
+            return []
+        if not rows:
+            return []
+        best = int(rows[0][1])
+        if best <= 0:
+            return [(str(row[0]), 0.0) for row in rows]
+        return [(str(row[0]), round(int(row[1]) / best, 4)) for row in rows]
 
     def get_pathways(self, pathway_ids: Sequence[str]) -> list[PathwaySchema]:
         """按 id 批量取完整通路（一次查询补全名称/分类/基因数）。

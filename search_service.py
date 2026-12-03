@@ -20,6 +20,7 @@ import re
 from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
 
 from base_service import BaseService, CacheProtocol, ValidationError, service_error_handler
+from retrieval import expand_with_variants, is_gene_symbol, rrf_fuse
 from schemas import PathwaySearchHit
 from utils.cache import _MISS
 
@@ -192,20 +193,46 @@ class SearchService(BaseService[dict, str]):
         return [self._as_hit(row, 1.0) for row in rows]
 
     def _fuzzy(self, q: str, limit: int) -> list[dict]:
-        """相关性排序 + 批量补全。
+        """多通道召回 + RRF 融合 + 批量补全。
 
-        ⚠️ `limit` 必须**传给** `rank()`，不能只在本层切片：`rank()` 内部还有一次
-        `LIMIT`（默认 50）。此前写成 `rank(q)[:limit]`，于是 `search(limit=100)`
-        永远只能拿到 50 条 —— 而且是静默截断（不报错、不告警），调用方无从察觉。
-        排序侧的代表性也跟着变差：BM25 只在前 50 条里归一化最高分。
+        ⚠️ `limit` 必须**传给**每个通道的 rank，不能只在本层切片：`rank()` 内部
+        还有一次 `LIMIT`（默认 50）。此前写成 `rank(q)[:limit]`，于是
+        `search(limit=100)` 永远只能拿到 50 条 —— 静默截断，调用方无从察觉。
 
-        ⚠️ 补全走一次 `get_pathways(ids)` 批量查询，**不是**逐条 `_fetch`：
-        20 条结果逐条回查就是 20 次往返（N+1）。数据层没提供批量入口时才退回
-        逐条模式（只为兼容极简替身）。
+        通道（每个都独立取 top-`limit`）：
+        1. 原文 BM25 —— 永远执行，保证精确查询不被改写顶掉；
+        2. 中文 / 别名 / 拼写纠正变体 —— `retrieval.expand_with_variants()`；
+        3. 基因符号通道 —— 仅当查询形如 `BRCA1` 且仓储实现了 `rank_by_gene()`。
+
+        融合策略：**只有 ≥2 个通道有结果时才做 RRF**。单通道时保留该通道原始
+        分数，理由有二：① `score` 的既有语义是「BM25 本批相对分」（测试与前端
+        都依赖，例如单条命中=1.0）；② 融合单通道只会把分数改写成名次函数，
+        丢掉相关性强度信息而无收益。exact 层 MRR=1.0 也因此不受影响。
+
+        补全走一次 `get_pathways(ids)` 批量查询，**不是**逐条 `_fetch`：20 条结果
+        逐条回查就是 20 次往返（N+1）。数据层没提供批量入口时才退回逐条模式。
         """
-        scored = list(self._repo.rank(q, limit))[:limit]
-        if not scored:
+        channels: list[list[tuple[str, float]]] = []
+        primary = list(self._repo.rank(q, limit))[:limit]
+        if primary:
+            channels.append(primary)
+
+        for variant in expand_with_variants(q):
+            if variant == q:
+                continue
+            ranked = list(self._repo.rank(variant, limit))[:limit]
+            if ranked:
+                channels.append(ranked)
+
+        gene_ranker = getattr(self._repo, "rank_by_gene", None)
+        if callable(gene_ranker) and is_gene_symbol(q):
+            gene_hits = list(gene_ranker(q, limit))[:limit]
+            if gene_hits:
+                channels.append(gene_hits)
+
+        if not channels:
             return []
+        scored = channels[0] if len(channels) == 1 else rrf_fuse(channels, limit=limit)
 
         hydrated = self._hydrate([pathway_id for pathway_id, _ in scored])
         hits: list[dict] = []

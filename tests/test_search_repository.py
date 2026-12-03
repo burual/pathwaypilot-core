@@ -188,12 +188,14 @@ def test_like_fallback_finds_mid_word_substring(seeded: Any) -> None:
     # Arrange
     service = SearchService(PathwaySearchRepository(seeded))
 
-    # Act: "ignaling" 不是完整 token
+    # Act: "ignaling" 不是完整 token；P2 拼写纠正通道会改写成 "signaling"
     hits = service.search("ignaling")
 
     # Assert
     assert [hit["id"] for hit in hits] == ["hsa04115"]
-    assert hits[0]["score"] == 0.5  # 兜底分支无相关性区分，固定 0.5
+    # P2 起走的是改写后的 FTS 命中，不再是无区分度的兜底 0.5。
+    # 这条用例仍验证「词中片段能找到目标」，只是实现路径变了。
+    assert hits[0]["score"] > 0.0
 
 
 def test_escape_like_protects_wildcards() -> None:

@@ -126,3 +126,46 @@ python -m eval.metrics --qrels eval/qrels.jsonl --run eval/runs/bm25.jsonl --jso
 
 `exact` 的 MRR=1 说明排序没问题；`gene` 的 0 是基因符号没进 FTS 索引；
 `zh` 的 0.012 是中文查询连候选都没有。三者对应三种不同修复，看总体均值看不到。
+
+## 6. P2 混合召回：通道与对照
+
+```bash
+python -m eval.run_search    # 用生产 SearchService 生成 runs/hybrid.jsonl
+python -m eval.metrics --qrels eval/qrels.jsonl --run eval/runs/hybrid.jsonl --queries eval/queries.jsonl
+```
+
+`runs/bm25.jsonl`（`build_pool.py` 产出）与 `runs/hybrid.jsonl`（本脚本产出）共用
+同一份 qrels，是**同标注对照**；前者只调 `repo.rank()`，后者调完整的
+`SearchService.search()`，评的是用户实际拿到的结果。
+
+| 通道 | 修的问题 | 实现位置 |
+|---|---|---|
+| 中文 → 英文 | `unicode61` 不切中文，提不出 ASCII token | `retrieval/lexicon.py` |
+| 别名 / 缩写 | `TGFb` 不是 `TGF-beta` 的前缀 | 同上 |
+| 拼写纠正 | `apoptpsis` 差一个字母即零命中 | 同上，编辑距离 ≤1 且候选唯一 |
+| 基因符号 | FTS 只索引通路名，2262 个基因符号不参与检索 | `PathwaySearchRepository.rank_by_gene()` |
+| RRF 融合 | 多通道分数不可直接相加 | `retrieval/fusion.py`，k=60 |
+
+**只在 ≥2 个通道命中时才做 RRF**；单通道保留原始 BM25 相对分（`score` 的既有
+语义），exact 层的 MRR=1.0 因此不受影响。平局时保持输入顺序，即原文通道优先。
+
+分层结果（48 条可评分 query，代理标注）：
+
+| group | n | nDCG@10 基线 → P2 | Recall@20 基线 → P2 |
+|---|---:|---:|---:|
+| ALL | 48 | 0.4373 → **0.7940** | 0.4655 → **0.7991** |
+| exact | 10 | 0.8697 → 0.8697 | 0.7250 → 0.7250 |
+| alias | 8 | 0.6307 → **0.8473** | 0.7188 → **0.8750** |
+| ambiguous | 5 | 0.7839 → 0.7839 | 0.8571 → 0.8571 |
+| functional | 8 | 0.3204 → 0.3204 | 0.4896 → 0.4896 |
+| noisy | 3 | 0.2233 → **0.9769** | 0.3333 → **1.0000** |
+| zh | 8 | 0.0122 → **0.9032** | 0.0179 → **0.8631** |
+| gene | 6 | 0.0000 → **1.0000** | 0.0000 → **1.0000** |
+
+**反事实检验**：分别只跑 BM25 / 只跑基因通道 / 完整融合，确认每个通道只提升
+对应层，exact/ambiguous/functional 不变。词典是通用术语资源，**不使用**
+`queries.jsonl` 的 `probe` 字段 —— 那是标注辅助，拿它当检索输入等于作弊。
+
+**剩余缺口**：`functional` 层 0.3204 未变（`how does a cell decide to die after DNA
+damage` 这类整句查询，规则改写无能为力），这是交叉编码器 rerank 的目标场景。
+当前不引入模型依赖；等网络可用或提供本地模型后再评估。
