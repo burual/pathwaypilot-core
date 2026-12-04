@@ -31,7 +31,8 @@
 # 依赖：fastapi / uvicorn / sqlalchemy / pydantic
 python -m pip install -r requirements-dev.txt
 
-# 启动（⚠️ 有进程内状态（共享缓存），workers 必须是 1）
+# 启动（⚠️ 服务数据缓存 / 布局快照仍是进程内状态，workers 必须是 1；
+#       大图渲染缓存可切 Redis，见「缓存」一节）
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --reload
 ```
 
@@ -977,10 +978,10 @@ POST /api/viz/large-graph
 
 `zoom=node` 或小图直通时 `clusters` 为空：没有聚合就没有第二层。
 
-### 缓存（两级、进程内）
+### 缓存（两级，默认进程内 / 可切 Redis）
 
 同一份图会被反复提交：从展开视图退回社区层、社区/节点视图切换、多人看同一张图。
-这些请求的结果**逐字节相同**，所以端点带了两级进程内缓存
+这些请求的结果**逐字节相同**，所以端点带了两级缓存
 （`viz/large_graph_cache.py`）：
 
 | 级别 | 命中条件 | 省掉 |
@@ -1005,8 +1006,24 @@ POST /api/viz/large-graph
 逐字段相同（只有 `cache_status` 不同），
 `tests/test_large_graph_cache.py::test_cache_does_not_change_output` 钉住了这一点。
 
-⚠️ 缓存是**进程内**的，TTL 15 分钟、上限 32 条划分 + 8 条结果（约 9 MB）。
-多 worker 部署时每个进程各一份，命中率按 worker 数摊薄；要跨进程共享得换 Redis。
+默认是**进程内**缓存：TTL 15 分钟、上限 32 条划分 + 8 条结果（约 2.3 MB）。
+多 worker 部署时每个进程各一份、命中率按 worker 数摊薄。要让 worker 之间共享，
+设 `PATHWAYPILOT_REDIS_URL` 并安装 `redis` 客户端（可选依赖）：
+
+```bash
+python -m pip install redis                 # 可选依赖；不装则自动降级为进程内
+export PATHWAYPILOT_REDIS_URL=redis://127.0.0.1:6379/0
+```
+
+此时后端换成 `RedisLargeGraphCache`：key / 值经 pickle 存 Redis（结果集约 75 KiB，
+往返约 1.2 ms），过期交给服务端的 `EX`。**Redis 连不上就降级为进程内并打 warning**
+—— 缓存故障不该让服务起不来。接口与本地版完全一致，端点与客户端无需改动（响应
+里也不会出现新字段：`cache_status` 的取值集合不变）。
+
+⚠️ 客户端是注入的，`viz/` 不 import `redis`；`RedisLargeGraphCache` 只要求
+`get / set(ex=) / delete / scan_iter` 四个方法。序列化用 pickle，因此 Redis 实例
+必须与写入方同等可信（能与 Redis 交互的人等于能在进程内执行代码）。要与不受信方
+共用实例时，应改用 JSON。
 
 ```bash
 curl -s -X POST http://localhost:8000/api/viz/large-graph \

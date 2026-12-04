@@ -195,12 +195,14 @@ def test_cache_clear_resets_counters() -> None:
 
     cache.clear()
     assert cache.stats() == {
+        "backend": "local",
         "partition_entries": 0,
         "partition_hits": 0,
         "partition_misses": 0,
         "result_entries": 0,
         "result_hits": 0,
         "result_misses": 0,
+        "errors": 0,
     }
 
 

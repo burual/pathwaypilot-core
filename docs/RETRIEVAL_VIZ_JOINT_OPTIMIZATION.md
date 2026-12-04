@@ -1290,6 +1290,10 @@ cumulative，profiler 开销放大后）。`typing.Mapping` 的 `isinstance` 会
 
 这些请求的计算结果逐字节相同，重算是纯浪费。
 
+而且 `--workers N` 之后这件事会按 N 摊薄：进程内缓存各存各的，四个人看同一张图
+可能算四遍。所以这一节有两个层次 —— 先做进程内两级缓存（命中一次 0.16s），
+再给需要多 worker 的部署提供共享后端（见末尾「跨进程共享」）。
+
 #### 为什么分两级
 
 | 缓存 | 命中条件 | 省掉 |
@@ -1375,15 +1379,81 @@ label / kind / degree / score，genes 从头到尾没被读过，而真实 paylo
 
 #### 诚实边界
 
-* **进程内**，不跨 worker。多 worker 部署时每个进程一份，命中率按 worker 数
-  摊薄；要跨进程共享得换 Redis。
-* **TTL 15 分钟**、32 条划分 + 8 条结果（约 9MB）。图数据本身不变，过期只为
+* 本地版 `LargeGraphCache` **进程内**，不跨 worker。多 worker 部署时每个进程一份，
+  命中率按 worker 数摊薄；要跨进程共享用 `RedisLargeGraphCache`（见下）。
+* **TTL 15 分钟**、32 条划分 + 8 条结果（约 2.3MB）。图数据本身不变，过期只为
   回收内存。
 * **miss 路径多付 52ms 指纹**（0.70s → 0.75s）。不传 `cache` 就不付。
 * **小图直通也缓存**：没聚合不代表不值得复用，语义统一（`test_small_graph_
   passthrough_is_cached_too`）。
 
 **验证口径**：`tests/test_large_graph_cache.py` 30 项 + 端点接线 1 项。
+
+#### 跨进程共享：`RedisLargeGraphCache`（✅ 已落地）
+
+单 worker 下进程内缓存够用，但 `--workers 4` 时每个进程一份，同一张图的命中率
+被摊薄 4 倍 —— "缓存生效了"变成"每 4 个请求便宜 1 个"。共享版的接口与本地版
+**完全一致**，`build_large_graph_layers(cache=...)` 不需要知道接的是哪个。
+
+**先量，再决定要不要做。** 初版注释里估"结果一条 0.4–0.8MB"，量完发现只有
+**74.8 KiB**（社区视图里是 40 个超节点加 5 000 个成员 id，不是 5 000 个节点）：
+
+| 对象 | pickle 后体积 | `dumps` | `loads` |
+|---|---|---|---|
+| 结果 `(VizSpec, clusters)` | 74.8 KiB | 0.66ms | 0.53ms |
+| 划分 `_Partition` | 53.8 KiB | 0.50ms | 0.66ms |
+
+往返 1.2ms，相对 0.70s 的计算可以忽略 —— 这组数字是"值得做"的依据；如果真是
+0.8MB，跨网传输加反序列化会把收益吃掉，结论会反过来。
+
+**客户端注入，不 import `redis`。** `viz/` 是纯算法层，不能因为缓存把 redis 变成
+硬依赖（与 `utils.cache` 同一约定）。传进来的对象只要 `get / set(ex=) /
+delete / scan_iter` 四个方法。
+
+**不需要深拷贝。** 本地版必须双向 `deepcopy`（否则调用方改 `stats` 就写脏条目）；
+这里 `pickle.dumps` 在 put 那一刻就把对象图冻成 bytes，`loads` 每次造全新对象树
+—— 隔离由序列化本身提供，那 3ms 省掉了。
+
+**key 用 `pickle(protocol=4) → blake2b`**，定长 hex。协议写死 4：换 Python 版本的
+默认协议不同，而 bytes 直接决定 key；宁可换版本时全体未命中一次，也不要"看起来
+同 key、实际不同"。
+
+**失败即降级。** 所有 Redis 调用都包 `except Exception`：读失败当未命中（照常
+重算），写失败当没缓存。次数记进 `stats()["errors"]`，让"缓存一直没生效"可见，
+而不是悄悄退回 0.7s/次。
+
+装配在 `app/deps.py`：设 `PATHWAYPILOT_REDIS_URL` 且客户端可用 → 共享版；没装
+客户端或 `ping` 不通 → **降级为本地并 warning**，不是启动失败（缓存故障不该让
+服务起不来）。`socket_connect_timeout=0.5` 是为了 Redis 不通时不给启动路径添 5 秒。
+
+**跨进程验证**（`python -m eval.check_shared_cache`，用 `Manager().dict()` 当后端，
+两个**真进程**，不需要 Redis 服务）：
+
+```
+worker-A: cache_status=miss   735.0 ms  n_shown=40  writes=2  digest=11ca617de728490b
+worker-B: cache_status=hit     69.2 ms  n_shown=40  writes=0  digest=11ca617de728490b
+```
+
+10.6 倍，结果逐字节相同（`writes=0` 说明 B 一次都没写回）。
+
+**两条不能说成优点的边界**：
+
+* **单 worker 下没有收益**，反而多一次网络往返 + 1.2ms 反序列化。它换的是"多
+  worker / 多机时的命中率"，不是"单请求更快"。
+* **pickle 不是无害的**：能写这个 Redis 键的人等于能在本进程里执行代码。前提是
+  "Redis 与写入方同等可信"（自有实例、网络隔离、密码）。要与不受信方共用实例，
+  就该换 JSON —— 结果集不大，`model_dump_json` 只要 0.24ms，代价可接受。
+
+**验证口径**：`tests/test_large_graph_cache_redis.py` 18 项（共享命中、快照语义、
+key 稳定、失败降级、坏 payload 清理、stats 形状）+ `tests/test_large_graph_cache_wiring.py`
+6 项（后端选择与降级）。
+
+#### 观察不该改变被观察的对象
+
+`stats()` 要 SCAN 两个前缀才能报条目数。初版在 SCAN 失败时也把 `errors` 加一，
+于是运维每读一次健康检查，错误计数就涨一次，看起来像故障在恶化，实际只是有人
+在看。改成返回 `-1`（表示"问不到"）而不计错误 —— 这条不是洁癖，是让
+`errors` 这个指标在排障时还能被相信。
 
 ### 7.20 风险
 
@@ -1418,7 +1488,7 @@ label / kind / degree / score，genes 从头到尾没被读过，而真实 paylo
 | 相关性守恒 Spearman | ≥ 0.80 | ✅ 实测 1.00（3 组各 10 节点；`test_salience.py` + `test_retrieval_graph_api.py` 双重钉住） |
 | 单次渲染服务端耗时 p95 | ≤ 300ms（`K_vis=150`） | ⚠️ 已系统测量（`python -m eval.bench_render`，§7.12）：10 节点 ~17–30ms、40 节点 ~107–143ms 过线；150 节点 ~921–1160ms 未过线。**端点 `limit` 上限是 40**，150 只在直接调 viz 层时可达，不是线上配置。向量化优化把 40 节点从 ~217ms → ~107–143ms、150 从 ~1426 → ~921–1160ms，**所有布局指标逐位不变**（`test_viz_perf_equivalence.py` 钉住） |
 | 二次渲染漂移 | ≤ 0.15 | ✅ 实测 0.003–0.011（同参数重问）、0.019–0.023（`limit` 12→14）；顺序反转 0.0 |
-| 5k 大图社区聚合 | n_shown ≤ 150、耗时 < 1s、诚实回传聚合事实 | ✅ `viz/large_graph.py` + `viz/large_graph_cache.py`（§7.13/§7.16/§7.17/§7.18/§7.19）：5k/29636 边合成图多层检出 40 社区、Q=0.9713；γ 自动选择（默认）端到端 **0.70s**、固定 γ 0.33s、重复请求命中缓存 **0.16–0.26s**；`community_modularity`/`louvain_levels`/`louvain_resolution`/`louvain_plateau_width`/`cache_status` 等 16 项 stats 字段齐全；演示页侧栏可见 `miss→hit`（CDP 实测 926→128ms） |
+| 5k 大图社区聚合 | n_shown ≤ 150、耗时 < 1s、诚实回传聚合事实 | ✅ `viz/large_graph.py` + `viz/large_graph_cache.py`（§7.13/§7.16/§7.17/§7.18/§7.19）：5k/29636 边合成图多层检出 40 社区、Q=0.9713；γ 自动选择（默认）端到端 **0.70s**、固定 γ 0.33s、重复请求命中缓存 **0.16–0.26s**；`community_modularity`/`louvain_levels`/`louvain_resolution`/`louvain_plateau_width`/`cache_status` 等 16 项 stats 字段齐全；演示页侧栏可见 `miss→hit`（CDP 实测 926→128ms）；多 worker 可切 `RedisLargeGraphCache`（跨进程验证 735ms→69ms、结果摘要相同） |
 | 前端语义缩放 | 点击/缩放切换粒度、可返回、诚实横幅、无 NaN | ✅ `POST /api/viz/large-graph` + `demo/semantic_zoom.html`（§7.15）：CDP 实测展开/返回/自动展开三条路径；95 超节点 / 450 超边，展开 62 节点 |
 | 边捆绑（束内中点离散度） | 降幅 ≥ 50%，且几何位移 ≤ 1% 画布 | ✅ `python -m eval.bench_bundle`（§7.14）：150 节点 / 450 边，强度 0.45 时离散度 **111.8 → 38.2（−66%）**，偏离弦中位 **7.0px（0.8% 画布）**，耗时 ≈3ms；端点逐位不动，`test_bundling.py` 22 项钉住。默认关闭，仅 `zoom="node"` 默认 0.45 |
 

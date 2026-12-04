@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+import logging
+import os
+from typing import Annotated, Any
 
 from fastapi import Depends
 from sqlalchemy.orm import Session
@@ -16,7 +18,7 @@ from example_gene_service import GeneService
 from repositories import GeneRepository, PathwaySearchRepository, get_repository
 from search_service import SearchService
 from utils.cache import MemoryBackend
-from viz.large_graph_cache import LargeGraphCache
+from viz.large_graph_cache import LargeGraphCache, RedisLargeGraphCache
 from viz.stability import LayoutCache
 
 __all__ = [
@@ -25,8 +27,11 @@ __all__ = [
     "large_graph_cache",
     "layout_cache",
     "reset_shared_cache",
+    "set_large_graph_cache",
     "shared_cache",
 ]
+
+_logger = logging.getLogger(__name__)
 
 
 #: 进程级共享缓存。
@@ -56,15 +61,61 @@ def layout_cache() -> LayoutCache:
 #: 5k 图一次 auto-γ 要跑 5 次全图 Louvain（约 0.55s），而"从展开视图退回社区层"
 #: 会把父图原样重发一遍 —— 那是同一次计算。
 #:
-#: 容量按内存算：划分一条约 60KB（5k 个 int），结果一条约 0.4–0.8MB（含成员 id），
-#: 32 + 8 在 5k 图上合计约 9MB；端点上限 20 000 节点时单条约 1.5MB、合计约 17MB。
-#: 要再大就该换 Redis，而不是在这台机器上堆内存。
-_large_graph_cache = LargeGraphCache(ttl=900.0, max_partitions=32, max_results=8)
+#: 容量按内存算：划分一条约 54KB（5k 个 int 的 pickle），结果一条约 75KB（含成员
+#: id），32 + 8 在 5k 图上合计约 2.3MB。这两个数比初版注释估的小一个量级 ——
+#: 量过 `pickle.dumps` 才知道，社区视图里只有 40 个超节点，不是 5 000。
+#: 真正的实例在 `_build_large_graph_cache` 定义之后创建（模块级调用不能前置）。
+_large_graph_cache: Any
 
 
-def large_graph_cache() -> LargeGraphCache:
-    """当前进程的大图渲染缓存（路由与测试共用同一个实例）。"""
+def _build_large_graph_cache() -> Any:
+    """按环境变量挑缓存后端：默认进程内，配了 Redis 就跨进程共享。
+
+    **连不上就降级，不是启动失败**：缓存是加速手段，Redis 挂了应该表现为"回到
+    0.7s/次"，而不是"服务起不来"。降级用 warning 说出来，别悄悄变慢。
+
+    `redis` 客户端是**可选依赖**（项目其余部分是零第三方依赖的运行路径），
+    所以这里 try import —— 与 `utils.cache` 的"不硬依赖"约定一致。
+    """
+    url = os.environ.get("PATHWAYPILOT_REDIS_URL", "").strip()
+    if not url:
+        return LargeGraphCache(ttl=900.0, max_partitions=32, max_results=8)
+
+    try:
+        import redis  # type: ignore[import-not-found]  # 可选依赖，见 docstring
+    except ImportError:
+        # 用 ImportError 而不是 ModuleNotFoundError：`sys.modules["redis"] = None`
+        # 这种"显式禁用"的写法抛的是 ImportError，测试里正是靠它模拟未安装。
+        _logger.warning(
+            "PATHWAYPILOT_REDIS_URL 已设置，但没装 redis 客户端；继续用进程内缓存"
+            "（多 worker 下命中率会按 worker 数摊薄）"
+        )
+        return LargeGraphCache(ttl=900.0, max_partitions=32, max_results=8)
+
+    try:
+        # 超时给得很短：这是启动路径，Redis 不通时不该让服务等 5 秒才起来。
+        client = redis.Redis.from_url(url, socket_connect_timeout=0.5, socket_timeout=1.0)
+        client.ping()
+    except Exception as error:
+        _logger.warning("连不上 Redis（%s），大图缓存降级为进程内：%s", url, error)
+        return LargeGraphCache(ttl=900.0, max_partitions=32, max_results=8)
+
+    _logger.info("大图缓存使用 Redis（%s），多 worker 之间共享划分与结果", url)
+    return RedisLargeGraphCache(client, ttl=900)
+
+
+def large_graph_cache() -> Any:
+    """当前的大图渲染缓存（路由与测试共用同一个实例）。"""
     return _large_graph_cache
+
+
+def set_large_graph_cache(cache: Any) -> None:
+    """替换大图缓存后端（测试用：注入假客户端，避免真的连 Redis）。"""
+    global _large_graph_cache
+    _large_graph_cache = cache
+
+
+_large_graph_cache = _build_large_graph_cache()
 
 
 def reset_shared_cache() -> None:

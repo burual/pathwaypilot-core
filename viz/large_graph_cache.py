@@ -35,21 +35,25 @@ Louvain —— 但那 5 次跟 `max_nodes` 一点关系都没有。
 
 ## 边界
 
-* **进程内**，不跨 worker。多 worker 部署时每个进程一份，命中率按 worker 数摊薄；
-  要真共享得换 Redis（与 `utils.cache` 同构）。当前是单进程 uvicorn。
+* 本地版 `LargeGraphCache` **进程内**，不跨 worker。多 worker 部署时每个进程一份，
+  命中率按 worker 数摊薄。要真共享用 `RedisLargeGraphCache`。
 * **TTL 15 分钟**与 `LayoutCache` 一致：图数据本身不变，过期只为回收内存。
 * 存进去和取出来都**深拷贝**。缓存条目一旦与调用方共享引用，调用方改一下
   `spec.stats` 就把缓存写脏了，而且症状是"第二次请求结果不对"，极难查。
+  共享版不需要这一步：序列化本身就是快照（见该类文档）。
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import hashlib
+import pickle
 import threading
 import time
 from typing import Any, Generic, TypeVar
 
-__all__ = ["LargeGraphCache"]
+__all__ = ["LargeGraphCache", "RedisLargeGraphCache"]
 
 _T = TypeVar("_T")
 
@@ -189,13 +193,185 @@ class LargeGraphCache:
         self._partitions.clear()
         self._results.clear()
 
-    def stats(self) -> dict[str, int]:
+    def stats(self) -> dict[str, int | str]:
         """命中/未命中统计。测试用它断言"第二次真的走了缓存"。"""
         return {
+            "backend": "local",
             "partition_entries": len(self._partitions),
             "partition_hits": self._partitions.hits,
             "partition_misses": self._partitions.misses,
             "result_entries": len(self._results),
             "result_hits": self._results.hits,
             "result_misses": self._results.misses,
+            # 本地版没有"远端调用"，恒为 0；与共享版保持同一组键，调用方不用分支。
+            "errors": 0,
+        }
+
+
+def _bucket_key(key: Any) -> str:
+    """把 tuple key 压成定长 hex。
+
+    ``protocol=4`` 写死：不同 Python 版本的默认协议不同，而这里的 bytes 直接决定
+    缓存 key。换版本时宁可全体未命中一次，也不要"看起来同 key、实际不同"。
+    """
+    return hashlib.blake2b(pickle.dumps(key, protocol=4), digest_size=16).hexdigest()
+
+
+class RedisLargeGraphCache:
+    """两级缓存的**跨进程**实现：状态放 Redis，进程里只剩计数器。
+
+    接口与 :class:`LargeGraphCache` 完全一致（`get_partition` / `put_partition` /
+    `get_result` / `put_result` / `clear` / `stats`），所以
+    `build_large_graph_layers(cache=...)` 不需要知道接的是哪一个。
+
+    :param client: 具备 ``get / set(ex=) / delete / scan_iter`` 的客户端。**外部
+        注入**、不 import `redis` —— `viz/` 是纯算法层，不能因为缓存把 redis 变成
+        硬依赖（与 `utils.cache.RedisBackend` 同一约定）。任何鸭子类型对象都行，
+        测试里就是一个 dict 包出来的假客户端。
+    :param ttl: 条目存活秒数，直接传给 Redis 的 ``EX``。过期交给服务端，进程重启
+        或多实例之间不会出现"本地时钟不同 → 各自的过期判断不一致"。
+    :param prefix: 命名空间。共用实例时必须与其他应用分开（`clear()` 只清本前缀）。
+
+    ## 为什么不用深拷贝
+
+    本地版必须双向 `deepcopy`，否则调用方改 `stats` 会写脏缓存条目。这里
+    ``pickle.dumps`` 在 put 时就把对象图**冻结成 bytes**，``loads`` 每次都造一棵
+    全新的对象树 —— 隔离由序列化本身提供，再拷一遍纯属浪费（那 3ms 省掉了）。
+
+    ## 为什么用 pickle（以及它的代价）
+
+    与 `utils.cache` 一致，且实测够快：5k 图的结果集 74.8 KiB，
+    `pickle.dumps` 0.66ms / `loads` 0.53ms。
+
+    ⚠️ **但 pickle 不是无害的**：能写这个 Redis 键的人等于能在本进程里执行代码。
+    前提是"Redis 与写入方同等可信"（自有实例、有网络隔离、密码保护）。如果这个
+    实例要与不受信方共用，就该换成 JSON —— 结果集不大，`model_dump_json` 只要
+    0.24ms，代价可接受。这一条不是理论洁癖：`pickle.loads` 对恶意 payload 没有
+    任何防线。
+
+    ## 失败即降级
+
+    缓存是加速手段，它自己的故障不该让请求 500。所以所有 Redis 调用都包了
+    ``except Exception``：读失败 → 当作未命中（照常重算），写失败 → 当作没缓存。
+    次数记在 ``stats()["errors"]``，让"缓存一直没生效"这件事可见，而不是悄悄恶化
+    成"每次都要 0.7s"。
+    """
+
+    #: 划分与结果分开命名：图指纹相同但 γ 策略不同时，划分 key 也不同。
+    _PARTITION = "p"
+    _RESULT = "r"
+
+    def __init__(self, client: Any, *, ttl: int = 900, prefix: str = "lgg:") -> None:
+        if ttl <= 0:
+            raise ValueError("ttl 必须为正")
+        self._client = client
+        self._ttl = int(ttl)
+        self._prefix = prefix
+        self._hits = {self._PARTITION: 0, self._RESULT: 0}
+        self._misses = {self._PARTITION: 0, self._RESULT: 0}
+        self._errors = 0
+        self._lock = threading.Lock()
+
+    def _bucket_prefix(self, bucket: str) -> str:
+        return f"{self._prefix}{bucket}:"
+
+    def _path(self, bucket: str, key: Any) -> str:
+        return f"{self._bucket_prefix(bucket)}{_bucket_key(key)}"
+
+    def _count(self, bucket: str, *, hit: bool) -> None:
+        with self._lock:
+            (self._hits if hit else self._misses)[bucket] += 1
+
+    def _note_error(self, bucket: str) -> None:
+        with self._lock:
+            self._errors += 1
+            self._misses[bucket] += 1
+
+    def _read(self, bucket: str, key: Any) -> Any | None:
+        path = self._path(bucket, key)
+        try:
+            raw = self._client.get(path)
+        except Exception:
+            self._note_error(bucket)
+            return None
+        if raw is None:
+            self._count(bucket, hit=False)
+            return None
+        try:
+            value = pickle.loads(raw)
+        except Exception:
+            # 反序列化失败通常意味着"序列化格式变过"（比如以后改了 pickle 协议）。
+            # 只当未命中会留下一个永远踩雷的键，所以顺手删掉。
+            self._note_error(bucket)
+            self._forget(path)
+            return None
+        self._count(bucket, hit=True)
+        return value
+
+    def _write(self, bucket: str, key: Any, value: Any) -> None:
+        try:
+            payload = pickle.dumps(value, protocol=4)
+        except Exception:
+            with self._lock:
+                self._errors += 1
+            return
+        try:
+            self._client.set(self._path(bucket, key), payload, ex=self._ttl)
+        except Exception:
+            with self._lock:
+                self._errors += 1
+
+    def _forget(self, path: str) -> None:
+        # 删不掉也不影响本次结果（已经按未命中处理），只是下次还会踩到同一个坏键。
+        with contextlib.suppress(Exception):
+            self._client.delete(path)
+
+    def get_partition(self, key: Any) -> Any | None:
+        return self._read(self._PARTITION, key)
+
+    def put_partition(self, key: Any, value: Any) -> None:
+        self._write(self._PARTITION, key, value)
+
+    def get_result(self, key: Any) -> Any | None:
+        return self._read(self._RESULT, key)
+
+    def put_result(self, key: Any, value: Any) -> None:
+        self._write(self._RESULT, key, value)
+
+    def _count_entries(self, bucket: str) -> int:
+        """返回条目数；``-1`` 表示问不到（Redis 不可用）。
+
+        **不计入 ``errors``**：观察不该改变被观察的对象。否则运维每读一次
+        `/health` 就让错误计数上涨，看起来像故障在恶化，实际只是有人在看。
+        """
+        try:
+            return sum(1 for _ in self._client.scan_iter(match=f"{self._bucket_prefix(bucket)}*"))
+        except Exception:
+            return -1
+
+    def clear(self) -> None:
+        """只清本前缀下的键，不 `FLUSHDB`：同实例可能还放着别人的数据。"""
+        try:
+            keys = list(self._client.scan_iter(match=f"{self._prefix}*"))
+            if keys:
+                self._client.delete(*keys)
+        except Exception:
+            with self._lock:
+                self._errors += 1
+        with self._lock:
+            self._hits = {self._PARTITION: 0, self._RESULT: 0}
+            self._misses = {self._PARTITION: 0, self._RESULT: 0}
+            self._errors = 0
+
+    def stats(self) -> dict[str, int | str]:
+        """与本地版同键名。``*_entries`` 要 SCAN，调用频率低才划算（健康检查用）。"""
+        return {
+            "backend": "redis",
+            "partition_entries": self._count_entries(self._PARTITION),
+            "partition_hits": self._hits[self._PARTITION],
+            "partition_misses": self._misses[self._PARTITION],
+            "result_entries": self._count_entries(self._RESULT),
+            "result_hits": self._hits[self._RESULT],
+            "result_misses": self._misses[self._RESULT],
+            "errors": self._errors,
         }
