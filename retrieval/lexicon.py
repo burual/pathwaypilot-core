@@ -230,17 +230,25 @@ _MAX_EDIT_DISTANCE = 1
 _MIN_WORD_LEN_FOR_TYPO = 4
 
 
-def _replace_longest(text: str, mapping: Mapping[str, str]) -> str:
-    """按 key 长度降序做**大小写无关**的子串替换。
+def _replace_longest(text: str, mapping: Mapping[str, str], *, word_boundary: bool = False) -> str:
+    """按 key 长度降序做**大小写无关**替换。
 
     长键优先保证「细胞凋亡」先于「凋亡」、「HR repair」先于「HR」命中。
     大小写无关是必须的：词典键统一小写，而用户写的是 `NF-kB` / `TGFb`。
+
+    `word_boundary=True` 时给 key 包 `\\b`，用于**英文别名**：否则
+    `HR` 会命中 `thro*ugh*`、`ROS` 会命中 `c*ros*s`，把普通单词改成
+    `thomologous recombinationough` / `coxidative stresss`。中文术语必须
+    保持 False —— 中文没有 `\\b` 边界，且「细胞凋亡」要能在「细胞凋亡通路」里命中。
     """
     out = text
     for key in sorted(mapping, key=len, reverse=True):
         if not key:
             continue
-        pattern = re.compile(re.escape(key), re.IGNORECASE)
+        # \b 在 key 首尾是补字字符时无效（`nf-kb` 以 b 结尾、`jak/stat` 以 t
+        # 结尾，都可用）；别名表里的 key 均为字母/数字/连字符/斜杠，安全。
+        pattern_src = rf"\b{re.escape(key)}\b" if word_boundary else re.escape(key)
+        pattern = re.compile(pattern_src, re.IGNORECASE)
         replacement = mapping[key]
         # ruff B023 会拦「lambda 捕获循环变量」。用 re.sub 的字符串模板形式
         # 最干净：把反斜杠转义掉，避免替换值里的 `\1` 被当成分组引用。
@@ -273,7 +281,7 @@ def expand_query(query: str) -> list[str]:
     if zh != q:
         variants.append(zh)
     for base in list(variants):
-        alias = _replace_longest(base, ALIASES)
+        alias = _replace_longest(base, ALIASES, word_boundary=True)
         if alias and alias != base and alias not in variants:
             variants.append(alias)
     return variants

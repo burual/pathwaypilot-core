@@ -66,7 +66,11 @@ def rrf_fuse(
             fused[docid] = fused.get(docid, 0.0) + 1.0 / (k + rank)
         seen_per_channel.append(seen)
 
-    ordered = sorted(fused.items(), key=lambda pair: (-pair[1], pair[0]))
+    # ⚠️ 排序键只放分数，不能带 docid：RRF 分数由 1/(k+rank) 累加，跨通道
+    # 平局极常见（实测 118/355 个相邻名次同分）。带上 docid 会让「改写通道
+    # 命中的 a」挤掉「原文通道命中的 z」，与「原文优先」的约定冲突。Python
+    # sorted 是稳定排序，fused 的插入顺序即通道出现顺序，天然满足原文优先。
+    ordered = sorted(fused.items(), key=lambda pair: -pair[1])
     if limit is not None:
         ordered = ordered[: max(0, limit)]
     if not ordered:

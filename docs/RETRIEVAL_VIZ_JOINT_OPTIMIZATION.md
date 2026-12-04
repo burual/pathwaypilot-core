@@ -715,6 +715,17 @@ trace.y[-1] = "p53 signaling pathway", trace.x[-1] = 1.0   # 最高分在顶部
   语义查询需要联合编码，这是上交叉编码器的正当理由，不是现在为了"用了新技术"。
 * 评测口径仍是**代理标注**（§7.10），可作开发期对照，不能当人工金标结论。
 
+**上线后补修的两个 bug**（指标不变，但堵住生产输入漏洞）：
+
+| bug | 触发 | 修法 |
+|---|---|---|
+| 英文别名用子串替换 | `tyrosine` / `through` / `necrosis` 里的 `ros`/`hr` 被误改成氧化应激/同源重组变体，给无关通路错误加分；实测 50 条里 q21/q23 中招 | `_replace_longest(..., word_boundary=True)` 只给 ALIASES 包 `\b`；中文词典保留子串语义 |
+| RRF 平局按 docid 排序 | 跨通道同分（实测 118/355 相邻名次同分）时改写通道的 `a` 挤掉原文通道的 `z`，违背"原文优先" | 排序键去掉 docid，靠稳定排序保留通道首次出现顺序；补真平局测试 |
+
+两处均有回归测试钉住（`test_alias_requires_word_boundary`、`test_rrf_tie_break_keeps_channel_priority`）。
+修复前后 ALL nDCG@10 均为 0.7940、Recall@20 均为 0.7991 —— 指标持平是因为
+q21/q23 的代理金标未受影响，但 run 里被污染的分数分布已清除。
+
 ### 7.9 P2 前置：标注集与基线体检（✅ 已就绪）
 
 **工件**：`eval/queries.jsonl`（50 条）、`eval/build_pool.py`（候选池 + 基线 run）、

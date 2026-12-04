@@ -86,6 +86,17 @@ def test_alias_does_not_create_pure_case_variant() -> None:
     assert expand_query("MAPK cascade") == ["MAPK cascade"]
 
 
+def test_alias_requires_word_boundary() -> None:
+    # 别名必须按词匹配，不能把普通单词内部的字母串误当成缩写：
+    # HR 是 homologous recombination，但 through 里的 "hr" 不是；
+    # ROS 是 oxidative stress，但 cross 里的 "ros" 不是。
+    assert expand_query("through the pathway") == ["through the pathway"]
+    assert expand_query("cross talk") == ["cross talk"]
+    # 真正的缩写仍要命中
+    assert "homologous recombination" in expand_query("HR repair")
+    assert any("oxidative stress" in v for v in expand_query("ROS signaling"))
+
+
 def test_composite_alias_precedes_short_one() -> None:
     assert "focal adhesion" in expand_query("ECM-integrin adhesion")
     assert "focal adhesion adhesion" not in expand_query("ECM-integrin adhesion")
@@ -183,10 +194,14 @@ def test_rrf_rejects_bad_k() -> None:
 
 
 def test_rrf_tie_break_keeps_channel_priority() -> None:
-    # 分相同时保持输入顺序（稳定排序）：第一个通道的结果优先，
-    # 否则「原文通道」会被后面的改写通道挤下去。
-    fused = rrf_fuse([[("z", 1), ("a", 1)]])
+    # 真·跨通道平局：两个通道都把各自唯一文档排在 rank1，分数完全相同。
+    # 必须保持通道顺序（原文优先），不能按 docid 字母序让 a 挤掉 z。
+    fused = rrf_fuse([[("z", 1)], [("a", 1)]])
     assert [docid for docid, _ in fused] == ["z", "a"]
+
+    # 同通道内的名次差正常生效（z rank1 > a rank2，分数本就不同）
+    same_channel = rrf_fuse([[("z", 1), ("a", 1)]])
+    assert [docid for docid, _ in same_channel] == ["z", "a"]
 
 
 # --------------------------------------------------------------------------- #
