@@ -76,18 +76,31 @@ _LAZY_EXPORTS: dict[str, str] = {
     "plot_venn": "viz.venn",
     "venn_counts": "viz.venn",
     "plot_correlation_heatmap": "viz.correlation",
+    # ── P3 大规模图（社区聚合 + LOD） ──
+    "DEFAULT_MAX_NODES": "viz.large_graph",
+    "DEFAULT_MAX_EDGES": "viz.large_graph",
+    "detect_communities": "viz.large_graph",
+    "aggregate": "viz.large_graph",
+    "apply_lod": "viz.large_graph",
+    "build_large_graph_spec": "viz.large_graph",
 }
 
 __all__ = [
     "DEFAULT_FONT_FALLBACKS",
+    "DEFAULT_MAX_EDGES",
+    "DEFAULT_MAX_NODES",
     "DEFAULT_PALETTE",
     "ENV_PREFIX",
     "VizConfig",
     "VolcanoResult",
     "VolcanoStats",
+    "aggregate",
+    "apply_lod",
     "apply_matplotlib_rcparams",
+    "build_large_graph_spec",
     "classify",
     "config_override",
+    "detect_communities",
     "get_config",
     "new_axes",
     "plot_correlation_heatmap",
@@ -139,6 +152,14 @@ if TYPE_CHECKING:  # 仅供静态分析/IDE 补全；运行时不执行
     )
     from viz.correlation import plot_correlation_heatmap
     from viz.heatmap import plot_heatmap, zscore_rows
+    from viz.large_graph import (
+        DEFAULT_MAX_EDGES,
+        DEFAULT_MAX_NODES,
+        aggregate,
+        apply_lod,
+        build_large_graph_spec,
+        detect_communities,
+    )
     from viz.ma_plot import plot_ma
     from viz.pca_plot import plot_embedding, plot_pca
     from viz.venn import plot_venn, venn_counts

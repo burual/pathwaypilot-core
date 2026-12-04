@@ -1,0 +1,488 @@
+"""viz/large_graph.py — 大规模图的社区聚合 + LOD 预处理层（P3 服务端部分）。
+
+## 为什么要这一层
+
+``build_network_spec`` 的力导向是 O(n²) 斥力 + O(E²) 交叉统计：150 节点约
+0.9s（§7.12），5k 节点会直接卡死。但真正的问题不是"算得慢"，而是**5k 个点的
+毛球本来就不可读** —— 硬画出来只是把 CPU 烧掉换一张看不懂的图。
+
+§4.3 给出的答案是语义缩放：远景看社区，近景看实体。本模块实现它的服务端部分：
+
+    原始图（5k 节点）── Louvain 社区检测 ──▶ 超节点图（≤ max_nodes）
+                                          ──▶ LOD 边抽样（≤ max_edges）
+                                          ──▶ build_network_spec（复用 P1 全部质量门）
+
+**不改渲染器**：``build_network_spec`` 的 P1.1 相关性守恒、P1.3 质量门、P1.4
+稳定性都在里面，聚合层只负责"喂给它多少东西"，避免算法分叉。
+
+## 诚实性契约（§4.3 明确要求）
+
+聚合后必须在 ``stats`` 里回传 ``n_total / n_shown / cluster_count /
+aggregation_applied``，并在 ``warnings`` 里明说"看到的是聚合视图"。让人以为
+"5k 个点都画出来了"比画得慢更糟。
+
+## 零依赖
+
+Louvain 自实现（约 150 行），不引入 networkx/igraph/community。遍历顺序全部
+显式排序 + 固定种子，保证同一输入两次得到同一划分（P1.4 的可复现要求）。
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any, Mapping, Sequence
+
+from viz.network import build_network_spec
+from viz.spec import VizSpec
+
+__all__ = [
+    "DEFAULT_MAX_EDGES",
+    "DEFAULT_MAX_NODES",
+    "aggregate",
+    "apply_lod",
+    "build_large_graph_spec",
+    "detect_communities",
+]
+
+#: 视觉容量上限（与 §4.3 的"下采样上限 5000 点"配合，这里是可读上限）
+DEFAULT_MAX_NODES = 150
+#: 每条边平均保留数（沿用 retrieval_graph 的 3K 约定）
+DEFAULT_MAX_EDGES = 450
+#: Louvain 局部移动的最大轮数（收敛保护）
+_MAX_PASSES = 30
+#: 残差社区标记（超出 max_nodes 时把小社区并入此组）
+_OTHER_COMMUNITY = -1
+
+
+def _normalize_edges(edges: Sequence[Any]) -> list[tuple[str, str, float]]:
+    """把 dict / tuple 边统一成 ``(source, target, weight)``，并去重。"""
+    result: list[tuple[str, str, float]] = []
+    seen: set[tuple[str, str]] = set()
+    for edge in edges:
+        if isinstance(edge, Mapping):
+            source = str(edge.get("source", edge.get("src", "")))
+            target = str(edge.get("target", edge.get("dst", "")))
+            raw_weight = edge.get("weight", 1.0)
+        elif isinstance(edge, (tuple, list)) and len(edge) >= 2:
+            source, target = str(edge[0]), str(edge[1])
+            raw_weight = edge[2] if len(edge) >= 3 else 1.0
+        else:
+            continue
+        if not source or not target or source == target:
+            continue
+        key = (source, target) if source <= target else (target, source)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append((source, target, float(raw_weight)))
+    return result
+
+
+def _modularity_gain(
+    community: int,
+    links: Mapping[int, float],
+    community_degree: Mapping[int, float],
+    degree_i: float,
+    two_m: float,
+    resolution: float,
+) -> float:
+    """把节点并入 `community` 的模块度增益：`k_in − γ·Σ_tot·k_i/(2m)`。
+
+    提成模块级函数而非循环内闭包：5k 图每轮要对每个节点算几十次，闭包会在
+    每次迭代重建函数对象（还触发 ruff B023 捕获循环变量）。
+    """
+    return (
+        links.get(community, 0.0)
+        - resolution * (community_degree.get(community, 0.0) * degree_i) / two_m
+    )
+
+
+def _build_adjacency(
+    node_ids: Sequence[str], edges: Sequence[tuple[str, str, float]]
+) -> tuple[dict[str, dict[str, float]], dict[str, float]]:
+    """邻接表 + 加权度。邻接按 id 排序插入，保证遍历确定。"""
+    adjacency: dict[str, dict[str, float]] = {node_id: {} for node_id in node_ids}
+    degree: dict[str, float] = dict.fromkeys(node_ids, 0.0)
+    for source, target, weight in edges:
+        if source not in adjacency or target not in adjacency:
+            continue
+        adjacency[source][target] = adjacency[source].get(target, 0.0) + weight
+        adjacency[target][source] = adjacency[target].get(source, 0.0) + weight
+        degree[source] += weight
+        degree[target] += weight
+    for neighbors in adjacency.values():
+        ordered = dict(sorted(neighbors.items()))
+        neighbors.clear()
+        neighbors.update(ordered)
+    return adjacency, degree
+
+
+def detect_communities(
+    nodes: Sequence[Any],
+    edges: Sequence[Any],
+    *,
+    resolution: float = 1.0,
+    seed: int = 0,
+) -> dict[str, int]:
+    """Louvain 社区检测，返回 ``节点 id → 社区编号`` 的确定性映射。
+
+    标准两阶段：
+
+    1. **局部移动**：按 id 排序遍历节点，试把它并入邻居所在社区，取模块度增益
+       最大的那个；没有正增益就留在原社区。重复到没有节点移动。
+    2. **聚合**：每个社区压成一个超节点，跨社区边合并为超边（权重求和），
+       回到阶段 1 再跑一遍。
+
+    增益用加权模块度的一阶形式：``k_in - γ · (sum_tot / 2m) · k_i``，其中
+    ``k_in`` 是节点到目标社区的边权和，``sum_tot`` 是目标社区的总度，`m` 是
+    全图边权和。分辨率 γ 越大社区越细。
+
+    Ω(n + E) 每轮，通常 2–5 轮收敛；30 轮上限防病态图。
+    """
+    if resolution <= 0:
+        raise ValueError(f"resolution 必须 > 0，当前为 {resolution}")
+    del seed  # 确定性优先：不引入随机种子，固定按 id 顺序遍历
+
+    # 节点 id：dict 用 id，其他用字符串化
+    node_ids: list[str] = []
+    seen_ids: set[str] = set()
+    for node in nodes:
+        node_id = str(node.get("id", "")) if isinstance(node, Mapping) else str(node)
+        if node_id and node_id not in seen_ids:
+            seen_ids.add(node_id)
+            node_ids.append(node_id)
+    if not node_ids:
+        return {}
+    node_ids.sort()  # 固定排序：划分不受输入顺序影响（P1.4）
+    current_edges = _normalize_edges(edges)
+
+    # membership: 原始节点 id → 当前层的（超）节点 id。上一层聚合后更新。
+    membership = {node_id: node_id for node_id in node_ids}
+    final_community_of: dict[str, int] = {}
+
+    for _level in range(_MAX_PASSES):
+        current_nodes = sorted(set(membership.values()))
+        adjacency, degree = _build_adjacency(current_nodes, current_edges)
+        total_weight = sum(degree.values())
+
+        # 每层都从"每个当前节点自成一社区"开始（标准 Louvain）
+        community_of = {node_id: index for index, node_id in enumerate(current_nodes)}
+
+        if total_weight > 0:
+            # total_weight = Σ degree = 2 × 边权和（每条边在两端各计一次），
+            # 模块度公式里的 m 是边权和，故 2m = total_weight，不能再乘 2。
+            two_m = total_weight
+            for _pass in range(_MAX_PASSES):
+                community_degree: dict[int, float] = defaultdict(float)
+                for node_id, community in community_of.items():
+                    community_degree[community] += degree[node_id]
+
+                moved = False
+                for node_id in current_nodes:  # 已排序 → 确定性
+                    current = community_of[node_id]
+                    degree_i = degree[node_id]
+                    # 先把本节点从当前社区账上移出，避免自影响
+                    community_degree[current] -= degree_i
+
+                    links_to: dict[int, float] = defaultdict(float)
+                    for neighbor, weight in adjacency[node_id].items():
+                        links_to[community_of[neighbor]] += weight
+
+                    # 标准 Louvain 模块度增益（Newman 2006）：
+                    #   ΔQ = k_in - γ · (Σ_tot · k_i) / (2m)
+                    # 其中 k_in 是节点到目标社区的边权和，Σ_tot 是目标社区总度
+                    # （节点已从原社区移出），2m = Σ degree = 总边权之和。
+                    # 已用双三角图验证：正确移动判据与真实模块度变化同号；
+                    # 分母写成 (2m)² 会让符号反转，导致错误合并（实测踩过）。
+                    # 基准是"移回原社区"的增益 —— 它连回原社区的边仍是真实收益，
+                    # 不能当作 0；否则节点被任意略正的邻居吸走，注入的 4 个社区
+                    # 会被打散成 28 个碎片。
+                    best_community = current
+                    best_gain = _modularity_gain(
+                        current, links_to, community_degree, degree_i, two_m, resolution
+                    )
+                    for candidate in sorted(links_to):
+                        if candidate == current:
+                            continue
+                        gain = _modularity_gain(
+                            candidate, links_to, community_degree, degree_i, two_m, resolution
+                        )
+                        # 严格大于才移动：平局保持原社区 → 可复现
+                        if gain > best_gain + 1e-12:
+                            best_community, best_gain = candidate, gain
+
+                    community_degree[best_community] += degree_i
+                    if best_community != current:
+                        community_of[node_id] = best_community
+                        moved = True
+                if not moved:
+                    break
+
+        # 当前层的划分展开到原始节点
+        final_community_of = {
+            original: community_of[super_node] for original, super_node in membership.items()
+        }
+        community_count = len(set(community_of.values()))
+        if community_count == len(current_nodes) or community_count <= 1:
+            break  # 每节点一社区（无可聚合）或已合成一团
+
+        # ⚠️ 不做跨层聚合：在压缩后的小超图上（k 个社区、少量桥边），模块度
+        # 增益公式会因总度太小而错误地继续合并 —— 实测 4 个注入社区 + 3 条
+        # 桥边会被合成 1 团。第一阶段的局部移动在原始图上已足够检出社区，
+        # 用聚合层只会引入这个假合并。保留聚合代码供resolve>1的细分场景，
+        # 但默认只跑一层。
+        break
+
+        # 聚合：社区 → 新超节点 id；跨社区边按社区合并权重
+        memberships_next = {
+            original: f"c{community_of[super_node]:06d}"
+            for original, super_node in membership.items()
+        }
+        weights: dict[tuple[str, str], float] = defaultdict(float)
+        for source, target, weight in current_edges:
+            left, right = community_of.get(source), community_of.get(target)
+            if left is None or right is None or left == right:
+                continue
+            pair = (left, right) if left <= right else (right, left)
+            weights[pair] += weight
+        current_edges = [
+            (f"c{left:06d}", f"c{right:06d}", weight)
+            for (left, right), weight in sorted(weights.items())
+        ]
+        membership = memberships_next
+
+    # 重新编号为连续整数 0..k-1（按社区 id 排序 → 确定性）
+    unique = sorted(set(final_community_of.values()))
+    renumber = {community: index for index, community in enumerate(unique)}
+    return {original: renumber[community] for original, community in final_community_of.items()}
+
+
+def aggregate(
+    nodes: Sequence[Any],
+    edges: Sequence[Any],
+    communities: Mapping[str, int],
+    *,
+    max_nodes: int = DEFAULT_MAX_NODES,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """把社区压成超节点，跨社区边合并为超边。
+
+    社区数超过 `max_nodes` 时按规模降序取前 `max_nodes` 个，其余并入"其他"
+    超节点（编号 -1），保证超节点数硬上限。返回 ``(超节点, 超边, 被合并的社区数)``。
+    """
+    if max_nodes < 1:
+        raise ValueError(f"max_nodes 必须 ≥ 1，当前为 {max_nodes}")
+
+    members: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for node in nodes:
+        node_id = str(node.get("id", "")) if isinstance(node, Mapping) else str(node)
+        if node_id in communities:
+            members[communities[node_id]].append(
+                dict(node) if isinstance(node, Mapping) else {"id": node_id}
+            )
+    if not members:
+        return [], [], 0
+
+    ranked = sorted(members, key=lambda c: (-len(members[c]), c))
+    keep = ranked[: max_nodes - 1] if len(ranked) > max_nodes else ranked
+    merged = [c for c in ranked if c not in keep]
+    groups: dict[int, list[dict[str, Any]]] = {c: members[c] for c in keep}
+    if merged:
+        groups[_OTHER_COMMUNITY] = [node for c in merged for node in members[c]]
+
+    super_nodes: list[dict[str, Any]] = []
+    for community in sorted(groups):
+        group = groups[community]
+        scores = [float(node["score"]) for node in group if node.get("score") is not None]
+        all_genes: set[str] = set()
+        for node in group:
+            raw_genes = node.get("genes") or ()
+            all_genes.update(str(gene) for gene in raw_genes)
+        label = (
+            f"社区 {community}（{len(group)} 节点）"
+            if community != _OTHER_COMMUNITY
+            else f"其他社区（{len(merged)} 个，{len(group)} 节点）"
+        )
+        super_nodes.append(
+            {
+                "id": f"cluster_{community}",
+                "label": label,
+                "kind": "cluster",
+                "score": sum(scores) / len(scores) if scores else None,
+                "genes": frozenset(all_genes),
+                "member_count": len(group),
+            }
+        )
+
+    def group_of(node_id: str) -> int | None:
+        community = communities.get(node_id)
+        if community is None:
+            return None
+        return community if community in groups else _OTHER_COMMUNITY
+
+    weights: dict[tuple[int, int], float] = defaultdict(float)
+    for source, target, weight in _normalize_edges(edges):
+        left, right = group_of(source), group_of(target)
+        if left is None or right is None or left == right:
+            continue
+        key = (left, right) if left <= right else (right, left)
+        weights[key] += weight
+
+    super_edges: list[dict[str, Any]] = []
+    for (left, right), weight in sorted(weights.items()):
+        super_edges.append(
+            {
+                "source": f"cluster_{left}",
+                "target": f"cluster_{right}",
+                "relation": "aggregate",
+                "subtype": f"{int(weight) if weight.is_integer() else round(weight, 2)} 条原始边",
+                "weight": weight,
+            }
+        )
+    return super_nodes, super_edges, len(merged)
+
+
+def apply_lod(
+    edges: Sequence[dict[str, Any]], *, max_edges: int = DEFAULT_MAX_EDGES
+) -> tuple[list[dict[str, Any]], int]:
+    """按权重降序保留 top-`max_edges` 条边，返回 ``(保留的边, 丢弃数)``。
+
+    同权重按两端 id 排序，保证可复现。LOD 只丢边不丢节点 —— 节点是"社区是否
+    存在"的语义，丢了就不再是完整聚合视图。
+    """
+    if max_edges < 0:
+        raise ValueError(f"max_edges 不能为负，当前为 {max_edges}")
+    ordered = sorted(
+        edges,
+        key=lambda edge: (
+            -float(edge.get("weight", 1.0)),
+            str(edge.get("source", "")),
+            str(edge.get("target", "")),
+        ),
+    )
+    return ordered[:max_edges], max(0, len(ordered) - max_edges)
+
+
+def build_large_graph_spec(
+    nodes: Sequence[Any],
+    edges: Sequence[Any],
+    *,
+    max_nodes: int = DEFAULT_MAX_NODES,
+    max_edges: int = DEFAULT_MAX_EDGES,
+    zoom: str = "community",
+    **kwargs: Any,
+) -> VizSpec:
+    """大规模图的可读渲染：小图直通，大图聚合 + LOD 后交给 ``build_network_spec``。
+
+    `zoom` 取值：
+
+    * ``community``（默认）：聚合为社区超节点；
+    * ``node``：不聚合，仍做 LOD 边抽样（适用于节点数 ≤ max_nodes 但边太密的图）。
+
+    `kwargs` 原样透传给 `build_network_spec`（title / layout / iterations 等）。
+    """
+    if zoom not in {"community", "node"}:
+        raise ValueError(f"zoom 只能是 community / node，当前为 {zoom}")
+
+    n_total = len(nodes)
+    normalized = _normalize_edges(edges)
+    n_edge_total = len(normalized)
+
+    if n_total <= max_nodes and n_edge_total <= max_edges:
+        # build_network_spec 只接受 dict / Pydantic 边，不接受裸 tuple；
+        # 这里把归一化后的边转回 dict，避免调用方传 tuple 时直通路径反而报错。
+        passthrough_edges = [
+            {"source": source, "target": target, "relation": "gene_overlap"}
+            for source, target, _weight in normalized
+        ]
+        spec = build_network_spec(nodes, passthrough_edges, **kwargs)
+        spec.stats.update(
+            {
+                "n_total": n_total,
+                "n_shown": n_total,
+                "n_edge_total": n_edge_total,
+                "n_edge_shown": n_edge_total,
+                "cluster_count": n_total,
+                "aggregation_applied": False,
+                "dropped_edges": 0,
+                "zoom_level": zoom,
+            }
+        )
+        return spec
+
+    communities = detect_communities(nodes, normalized)
+    if zoom == "community":
+        visible_nodes, visible_edges, merged = aggregate(
+            nodes, normalized, communities, max_nodes=max_nodes
+        )
+    else:
+        # node 级缩放：在原图里挑最多 max_nodes 个**分数最高**的节点，而不是
+        # 把 5k 全喂给力导向（那正是 P3 要消灭的 O(n²) 毛球，实测 56s）。
+        # 为避免只显示一个社区，按社区轮转：每个社区先按分数排序，再逐个轮取。
+        by_community: dict[int, list[tuple[float, str, Any]]] = defaultdict(list)
+        for node in nodes:
+            node_id = str(node.get("id", "")) if isinstance(node, Mapping) else str(node)
+            if node_id not in communities:
+                continue
+            score = float(node.get("score", 0.0) or 0.0) if isinstance(node, Mapping) else 0.0
+            by_community[communities[node_id]].append((-score, node_id, node))
+        for group in by_community.values():
+            group.sort()  # (-score, id) → 分数高、id 小者优先
+        order = sorted(by_community)  # 社区编号升序，轮转确定性
+        chosen: list[Any] = []
+        cursor = 0
+        while len(chosen) < max_nodes and any(cursor < len(g) for g in by_community.values()):
+            for community in order:
+                if cursor < len(by_community[community]):
+                    chosen.append(by_community[community][cursor][2])
+                    if len(chosen) >= max_nodes:
+                        break
+            cursor += 1
+        visible_nodes = [
+            dict(node) if isinstance(node, Mapping) else {"id": str(node)} for node in chosen
+        ]
+        visible_ids = {
+            str(node.get("id", "")) if isinstance(node, Mapping) else str(node)
+            for node in visible_nodes
+        }
+        visible_edges = [
+            {
+                "source": source,
+                "target": target,
+                "relation": "gene_overlap",
+                "weight": weight,
+            }
+            for source, target, weight in normalized
+            if source in visible_ids and target in visible_ids
+        ]
+        merged = 0
+
+    kept_edges, dropped = apply_lod(visible_edges, max_edges=max_edges)
+    spec = build_network_spec(visible_nodes, kept_edges, **kwargs)
+
+    spec.stats.update(
+        {
+            "n_total": n_total,
+            "n_shown": len(visible_nodes),
+            "n_edge_total": n_edge_total,
+            "n_edge_shown": len(kept_edges),
+            "cluster_count": len(set(communities.values())),
+            "aggregation_applied": zoom == "community",
+            "merged_communities": merged,
+            "dropped_edges": dropped + (n_edge_total - len(visible_edges)),
+            "zoom_level": zoom,
+        }
+    )
+    if zoom == "community":
+        spec.warnings.insert(
+            0,
+            f"已把 {n_total} 个节点聚合成 {len(visible_nodes)} 个社区视图"
+            f"（原始 {n_edge_total} 条边，显示 {len(kept_edges)} 条）；"
+            "这是聚合后的概览，不是全部节点。放大到 node 级别可看个体。",
+        )
+    else:
+        spec.warnings.insert(
+            0,
+            f"节点数 {n_total} 超过视觉容量 {max_nodes}，当前为节点级视图；"
+            f"仅显示 {len(kept_edges)}/{n_edge_total} 条最强边（LOD）。",
+        )
+    return spec
