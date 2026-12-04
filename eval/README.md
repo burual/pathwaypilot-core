@@ -15,6 +15,7 @@ label_data.js   由 build_pool.py 生成，供 label.html 读取
 qrels.jsonl     定稿的标注（入库）
 labels.json     标注过程状态（机器文件，不入库）
 metrics.py      nDCG@k / Recall@k / MRR@k / MAP@k
+bench_render.py 渲染 p95 基准（布局 + 度量 + 质量门，可复跑）
 runs/bm25.jsonl 当前 BM25 的 top-50（改进前的对照基线）
 ```
 
@@ -176,6 +177,22 @@ python -m eval.metrics --qrels eval/qrels.jsonl --run eval/runs/hybrid.jsonl --q
 对应层，exact/ambiguous/functional 不变。词典是通用术语资源，**不使用**
 `queries.jsonl` 的 `probe` 字段 —— 那是标注辅助，拿它当检索输入等于作弊。
 
-**剩余缺口**：`functional` 层 0.3204 未变（`how does a cell decide to die after DNA
-damage` 这类整句查询，规则改写无能为力），这是交叉编码器 rerank 的目标场景。
-当前不引入模型依赖；等网络可用或提供本地模型后再评估。
+## 7. 渲染性能基准
+
+```powershell
+# 默认 10 / 40 / 150 节点，每档 15 次采样；输出 p50 / p95 / max
+python -m eval.bench_render
+
+# 自定义档位与采样数，JSON 输出便于版本对比
+python -m eval.bench_render --sizes 10,40,150 --samples 30 --json
+```
+
+口径：`build_network_spec` 单次调用（布局 + 度量 + 质量门），不含检索与 HTTP
+序列化；确定性合成图走真实 `build_retrieval_graph` 建边。目标 p95 ≤ 300ms。
+实测 10/40 节点过线，150 节点 1160ms 未过线 —— 但线上 `/api/viz/search-graph`
+的 `limit` 上限是 40，150 只在直接调 viz 层时可达。不做 pytest 绝对耗时断言
+（CI 机器差异会 flaky），算法等价性由 `tests/test_viz_perf_equivalence.py` 钉住。
+
+**剩余缺口**：`functional` 层已经过 P2.5 功能短语通道提升到 nDCG@10 0.7252
+（见主文档 §7.8）；稠密向量 / 交叉编码器仍未做，本机无模型依赖且网络不通，
+等环境可用后再评估。

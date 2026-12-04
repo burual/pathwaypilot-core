@@ -656,13 +656,13 @@ def _run_force(
             sources = np.array([source for source, _ in links])
             targets = np.array([target for _, target in links])
             delta = pos[sources] - pos[targets]
-            distance = np.linalg.norm(delta, axis=1, keepdims=True) + 1e-9
+            distance = np.sqrt((delta * delta).sum(axis=1, keepdims=True)) + 1e-9
             # 引力：d²/k，方向指向对方。
             attraction = (delta / distance) * (distance * distance / ideal)
             _accumulate(displacement, sources, -attraction)
             _accumulate(displacement, targets, attraction)
 
-        length = np.linalg.norm(displacement, axis=1, keepdims=True) + 1e-12
+        length = np.sqrt((displacement * displacement).sum(axis=1, keepdims=True)) + 1e-12
         displacement = displacement / length * np.minimum(length, temperature)
         pos += displacement
         temperature = max(temperature - cooling, 1e-4)
@@ -683,15 +683,19 @@ def _repulsion(pos: np.ndarray, ideal: float) -> np.ndarray:
     count = len(pos)
     if count <= _REPULSION_EXACT_LIMIT:
         delta = pos[:, None, :] - pos[None, :, :]
-        distance = np.linalg.norm(delta, axis=2) + 1e-9
+        # np.linalg.norm 对 (n, n, 2) 会走通用 reduce 路径；显式平方和等价且更快。
+        distance = np.sqrt((delta * delta).sum(axis=2)) + 1e-9
         np.fill_diagonal(distance, np.inf)
+        # ⚠️ 不要合并成 delta * (k²/d²)：单次浮点差虽只有 1e-15，经 120–192 轮
+        # 迭代会放大到改变 neighborhood/crossings 的 round 值（实测 40 节点
+        # quality_status 从 unresolved 翻成 ok）。等价性优先于这点速度。
         strength = (ideal * ideal) / distance
         return (delta / distance[:, :, None] * strength[:, :, None]).sum(axis=1)
 
     rng = np.random.default_rng(0)
     sample = rng.choice(count, size=min(_REPULSION_SAMPLE, count), replace=False)
     delta = pos[:, None, :] - pos[sample][None, :, :]
-    distance = np.linalg.norm(delta, axis=2) + 1e-9
+    distance = np.sqrt((delta * delta).sum(axis=2)) + 1e-9
     strength = (ideal * ideal) / distance
     force = (delta / distance[:, :, None] * strength[:, :, None]).sum(axis=1)
     # 抽样只覆盖 s 个节点，按 n/s 放大以保持量级一致。
@@ -806,6 +810,12 @@ def _layout_metrics(
     components = _components(adjacency)
     rng = np.random.default_rng(0)
 
+    # 一次性算出全部点对距离：原实现在 BFS 双重循环里逐对调 np.linalg.norm，
+    # 150 节点要调 1.1 万次（修复候选再一遍），实测占渲染 ~0.4s。
+    # 对二维数组 add.reduce 与 sum 的加法顺序一致，数值等价。
+    delta = pos[:, None, :] - pos[None, :, :]
+    screen_distances = np.sqrt((delta * delta).sum(axis=2))
+
     stress_total = 0.0
     stress_weight = 0.0
     #: 真正参与应力计算的节点数。见返回值里的 stress_coverage。
@@ -823,7 +833,7 @@ def _layout_metrics(
                 if target <= source or hops == 0:
                     continue
                 graph_dist.append(float(hops))
-                screen_dist.append(float(np.linalg.norm(pos[source] - pos[target])))
+                screen_dist.append(float(screen_distances[source, target]))
         if not graph_dist:
             continue
         g = np.array(graph_dist)
@@ -836,7 +846,9 @@ def _layout_metrics(
     sampled = [node for component in components for node in component]
     if len(sampled) > 40:
         sampled = sorted(rng.choice(sampled, size=40, replace=False).tolist())
-    preservation = _neighborhood_preservation(pos, adjacency, sampled, k=5)
+    preservation = _neighborhood_preservation(
+        pos, adjacency, sampled, k=5, screen_distances=screen_distances
+    )
 
     return {
         "stress": round(stress_total / stress_weight, 4) if stress_weight else 0.0,
@@ -852,7 +864,12 @@ def _layout_metrics(
 
 
 def _neighborhood_preservation(
-    pos: np.ndarray, adjacency: Sequence[set[int]], sources: Sequence[int], k: int
+    pos: np.ndarray,
+    adjacency: Sequence[set[int]],
+    sources: Sequence[int],
+    k: int,
+    *,
+    screen_distances: np.ndarray | None = None,
 ) -> float:
     """布局近邻集合与图上 BFS 近邻集合的平均重合率。
 
@@ -873,7 +890,13 @@ def _neighborhood_preservation(
             continue
         limit = min(k, len(graph_neighbors))
 
-        order = sorted(range(count), key=lambda i: float(np.linalg.norm(pos[source] - pos[i])))
+        # 传入预计算距离矩阵时直接 argsort；独立调用（测试）仍可只传 pos。
+        # ⚠️ 参数名不能叫 distances —— 上面的 BFS 局部变量同名，会被覆盖成
+        # 跳数字典（实测这让 preservation 从 0.88 掉到 0.06）。
+        if screen_distances is not None:
+            order = np.argsort(screen_distances[source], kind="stable").tolist()
+        else:
+            order = sorted(range(count), key=lambda i: float(np.linalg.norm(pos[source] - pos[i])))
         layout_neighbors = [i for i in order if i != source][:limit]
 
         overlaps.append(len(set(layout_neighbors) & set(graph_neighbors[:limit])) / limit)
@@ -881,30 +904,64 @@ def _neighborhood_preservation(
 
 
 def _crossing_density(pos: np.ndarray, links: Sequence[tuple[int, int]]) -> float:
-    """抽样估计"每千对边"的交叉数。"""
+    """抽样估计"每千对边"的交叉数。
+
+    ⚠️ 这是批量向量化实现，语义必须与逐对的 :func:`_segments_cross` 完全一致：
+    严格相交（端点相接不算）、共享端点的边对不参与统计、抽样按固定种子且排序。
+    实测 250 条边时 Python 双层循环要 0.5s，向量化后 < 10ms —— 质量门每层
+    会算两遍（初始 + 修复候选），这是 150 节点渲染超标的主因之一。
+    """
     if len(links) < 2:
         return 0.0
     rng = np.random.default_rng(0)
     sample = list(range(len(links)))
     if len(sample) > 250:
         sample = sorted(rng.choice(len(sample), size=250, replace=False).tolist())
+    if len(sample) < 2:
+        return 0.0
 
-    pairs = 0
-    crossings = 0
-    for left in range(len(sample)):
-        a, b = links[sample[left]]
-        for right in range(left + 1, len(sample)):
-            c, d = links[sample[right]]
-            if len({a, b, c, d}) < 4:
-                continue
-            pairs += 1
-            if _segments_cross(pos[a], pos[b], pos[c], pos[d]):
-                crossings += 1
-    return crossings / pairs * 1000.0 if pairs else 0.0
+    a = np.array([links[index][0] for index in sample], dtype=np.int64)
+    b = np.array([links[index][1] for index in sample], dtype=np.int64)
+    first = pos[a]  # (m, 2)
+    second = pos[b]
+
+    # orient(A, B, C) = (B-A) × (C-A)。四维批量：
+    #   d1[i,j] = orient(first_i, second_i, first_j)
+    #   d2[i,j] = orient(first_i, second_i, second_j)
+    #   d3[i,j] = orient(first_j, second_j, first_i) = d1[j,i]
+    #   d4[i,j] = orient(first_j, second_j, second_i) = d2[j,i]
+    # 反对称来自叉积换序，因此只需算两次再转置。
+    def oriented(start: np.ndarray, end: np.ndarray, target: np.ndarray) -> np.ndarray:
+        return (end[:, None, 0] - start[:, None, 0]) * (target[None, :, 1] - start[:, None, 1]) - (
+            end[:, None, 1] - start[:, None, 1]
+        ) * (target[None, :, 0] - start[:, None, 0])
+
+    d1 = oriented(first, second, first)
+    d2 = oriented(first, second, second)
+    crossing = (d1 * d2 < 0) & (d1.T * d2.T < 0)
+
+    # 原实现用 len({a, b, c, d}) < 4 排除共享端点；等价为四个端点两两相等的 OR。
+    shared = (
+        (a[:, None] == a[None, :])
+        | (a[:, None] == b[None, :])
+        | (b[:, None] == a[None, :])
+        | (b[:, None] == b[None, :])
+    )
+    upper = np.triu_indices(len(sample), k=1)  # 只看 j > i，且自然排除对角线
+    eligible = ~shared[upper]
+    pairs = int(eligible.sum())
+    if pairs == 0:
+        return 0.0
+    crossings = int((crossing[upper] & eligible).sum())
+    return crossings / pairs * 1000.0
 
 
 def _segments_cross(p1: np.ndarray, p2: np.ndarray, p3: np.ndarray, p4: np.ndarray) -> bool:
-    """严格相交（端点相接不算交叉，那些是共享节点）。"""
+    """严格相交（端点相接不算交叉，那些是共享节点）。
+
+    保留给单对判定与对照测试；热路径 :func:`_crossing_density` 已改用批量实现，
+    两者语义必须一致（``test_crossing_density_matches_pairwise_reference`` 钉住）。
+    """
 
     def orient(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
         return float((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
