@@ -56,6 +56,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from viz.bundling import DEFAULT_BUNDLE_SEGMENTS, BundledEdges, bundle_edges
 from viz.config import get_config
 from viz.quality import (
     DEFAULT_THRESHOLDS,
@@ -1383,6 +1384,9 @@ def build_network_spec(
     on_bad_layout: str = "degrade",
     prior: LayoutSnapshot | None = None,
     trace: LayoutTrace | None = None,
+    bundle: float = 0.0,
+    bundle_segments: int = DEFAULT_BUNDLE_SEGMENTS,
+    bundle_groups: Mapping[str, int] | None = None,
 ) -> VizSpec:
     """把节点/边（dict 或 Schema）渲染成网络图 VizSpec。
 
@@ -1396,6 +1400,11 @@ def build_network_spec(
 
     ``prior`` / ``trace``（P1.4）：传入上一次布局的快照即可走增量；``trace`` 是出参，
     把本次布局的归一化坐标交回调用方，供下一次做种子。
+
+    ``bundle``（P3.2）：边捆绑强度，0 = 关闭（默认，坐标与开启前逐位一致）。
+    ``bundle_groups`` 给"节点 → 分组"时按分组算锚点（例如社区检测结果）；
+    不给则在 `viz.bundling` 内部按度数枢纽退让。捆绑只改 trace 坐标，
+    ``data["edges"]`` 里的 source/target 仍是真实端点。
     """
     if on_bad_layout not in {"degrade", "report"}:
         raise ValueError(f"on_bad_layout 只能是 'degrade' 或 'report'，当前为 {on_bad_layout!r}")
@@ -1535,16 +1544,42 @@ def build_network_spec(
     )
     warnings.extend(salience_warnings)
 
+    bundle_result: BundledEdges | None = None
+    if bundle > 0.0 and renderable:
+        bundle_result = bundle_edges(
+            result.positions,
+            [(edge.source, edge.target) for edge in renderable],
+            strength=bundle,
+            segments=bundle_segments,
+            groups=bundle_groups,
+        )
+        warnings.append(
+            "边捆绑已启用：连线是绕行曲线，不是直线；`crossings_per_1k_pairs` 等"
+            "布局指标描述的是**直线骨架**，不能用来说明捆绑后交叉更少。"
+        )
+
     edge_x: list[float | None] = []
     edge_y: list[float | None] = []
     edge_hover: list[str] = []
-    for edge in renderable:
-        start = result.positions[edge.source]
-        end = result.positions[edge.target]
-        edge_x.extend([start[0], end[0], None])
-        edge_y.extend([start[1], end[1], None])
+    for index, edge in enumerate(renderable):
+        if bundle_result is not None:
+            points = bundle_result.polylines[index]
+        else:
+            points = (
+                result.positions[edge.source],
+                result.positions[edge.target],
+            )
         label = edge.subtype or edge.relation or "relation"
-        edge_hover.append(f"{edge.source} → {edge.target}<br>{label}")
+        hover = f"{edge.source} → {edge.target}<br>{label}"
+        # 逐点重复 hover 文案：Plotly 按点索引取 text，折线有 K+1 个点，
+        # 只给一条边一个文案会让后面的点错位取到下一条边的说明（旧实现的 bug）。
+        for x, y in points:
+            edge_x.append(x)
+            edge_y.append(y)
+            edge_hover.append(hover)
+        edge_x.append(None)
+        edge_y.append(None)
+        edge_hover.append("")
 
     traces: list[dict[str, Any]] = [
         {
@@ -1555,7 +1590,7 @@ def build_network_spec(
             "y": edge_y,
             "line": {"color": cfg.grid_color, "width": 0.9},
             "hoverinfo": "text",
-            "text": edge_hover + [""] * (len(edge_x) - len(edge_hover)),
+            "text": edge_hover,
             "showlegend": False,
         }
     ]
@@ -1649,6 +1684,18 @@ def build_network_spec(
         # （`drift_stats` 在无可比对象时也返回全部键，值为 null）。
         "layout_stability": stability,
         "prior_matched": result.prior_matched,
+        # P3.2：捆绑是"画法"不是"数据"，必须自证启用没启用、捆了多少条。
+        # 键集合恒定（关闭时 applied=False、计数为 0），调用方不必判空。
+        "edge_bundle": {
+            "applied": bundle_result is not None,
+            "strength": bundle,
+            "segments": bundle_segments,
+            "group_count": bundle_result.group_count if bundle_result is not None else 0,
+            "bundled_edges": bundle_result.bundled if bundle_result is not None else 0,
+            "straight_edges": (
+                bundle_result.straight if bundle_result is not None else len(renderable)
+            ),
+        },
         "drift_budget": DEFAULT_DRIFT_BUDGET,
         **drift_stats(drift),
     }

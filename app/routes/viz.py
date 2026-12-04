@@ -232,6 +232,17 @@ def search_graph_endpoint(
         int,
         Query(ge=10, le=500, description="力导向迭代上限。"),
     ] = 120,
+    bundle: Annotated[
+        float,
+        Query(
+            ge=0.0,
+            le=1.0,
+            description=(
+                "边捆绑强度：0 = 关闭（默认，连线是直线）；0.3–0.6 把同一对分组之间的"
+                "连线拉成互相靠拢的曲线。只改画法，不改 `edges` 里的端点。"
+            ),
+        ),
+    ] = 0.0,
     on_bad_layout: Annotated[
         Literal["degrade", "report"],
         Query(
@@ -318,6 +329,7 @@ def search_graph_endpoint(
             on_bad_layout=on_bad_layout,
             prior=prior,
             trace=trace,
+            bundle=bundle,
         )
         # 只有真的画出了网络图才留快照：降级成条形图时 `trace.snapshot` 是 None，
         # 拿条形图的"位置"当下一次的网络图种子会把两个坐标系混起来。

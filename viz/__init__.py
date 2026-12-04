@@ -83,9 +83,16 @@ _LAZY_EXPORTS: dict[str, str] = {
     "aggregate": "viz.large_graph",
     "apply_lod": "viz.large_graph",
     "build_large_graph_spec": "viz.large_graph",
+    "DEFAULT_BUNDLE_STRENGTH": "viz.large_graph",
+    # ── P3.2 边捆绑（改 trace 坐标） ──
+    "bundle_edges": "viz.bundling",
+    "hub_groups": "viz.bundling",
+    "DEFAULT_BUNDLE_SEGMENTS": "viz.bundling",
 }
 
 __all__ = [
+    "DEFAULT_BUNDLE_SEGMENTS",
+    "DEFAULT_BUNDLE_STRENGTH",
     "DEFAULT_FONT_FALLBACKS",
     "DEFAULT_MAX_EDGES",
     "DEFAULT_MAX_NODES",
@@ -98,10 +105,12 @@ __all__ = [
     "apply_lod",
     "apply_matplotlib_rcparams",
     "build_large_graph_spec",
+    "bundle_edges",
     "classify",
     "config_override",
     "detect_communities",
     "get_config",
+    "hub_groups",
     "new_axes",
     "plot_correlation_heatmap",
     "plot_embedding",

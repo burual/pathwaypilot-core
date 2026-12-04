@@ -521,3 +521,41 @@ def test_growing_limit_keeps_old_nodes_almost_still(client: Any, db_engine: Any)
     assert big["stats"]["layout_stability"] == "incremental"
     assert big["stats"]["prior_matched"] == 3
     assert big["stats"]["drift_cost"] < big["stats"]["drift_budget"]
+
+
+# --------------------------------------------------------------------------- #
+# 边捆绑（P3.2）：只改画法，不改数据
+# --------------------------------------------------------------------------- #
+def test_bundle_turns_edge_segments_into_polylines(client: Any, db_engine: Any) -> None:
+    """`bundle>0` 时连线变折线，但节点坐标与 `edges` 的端点一字不改。
+
+    `stable=false`：两次都要走同一条冷启动布局路径。否则第二次会命中增量布局，
+    坐标不同就不再能证明"捆绑没挪节点"。
+    """
+    _seed(db_engine)
+
+    straight = _graph(client, q="apoptosis", limit=10, stable="false")["data"]
+    bundled = _graph(client, q="apoptosis", limit=10, stable="false", bundle=0.5)["data"]
+
+    assert straight["stats"]["edge_bundle"]["applied"] is False
+    assert bundled["stats"]["edge_bundle"]["applied"] is True
+
+    straight_x = straight["data"]["traces"][0]["x"]
+    bundled_x = bundled["data"]["traces"][0]["x"]
+    edge_count = len(straight["data"]["edges"])
+    assert len(straight_x) == 3 * edge_count  # 两点 + 一个 None 分隔
+    assert len(bundled_x) > 3 * edge_count  # 折线：多点 + 一个 None 分隔
+
+    # 端点坐标没被移动：捆绑改的是中间走法
+    for left, right in zip(straight["data"]["nodes"], bundled["data"]["nodes"], strict=True):
+        assert (left["id"], left["x"], left["y"]) == (right["id"], right["x"], right["y"])
+    assert straight["data"]["edges"] == bundled["data"]["edges"]
+
+
+def test_bundle_out_of_range_returns_422(client: Any, db_engine: Any) -> None:
+    _seed(db_engine)
+
+    response = client.get("/api/viz/search-graph", params={"q": "apoptosis", "bundle": 1.5})
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"

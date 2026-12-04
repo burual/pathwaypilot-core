@@ -36,6 +36,7 @@ from viz.network import build_network_spec
 from viz.spec import VizSpec
 
 __all__ = [
+    "DEFAULT_BUNDLE_STRENGTH",
     "DEFAULT_MAX_EDGES",
     "DEFAULT_MAX_NODES",
     "aggregate",
@@ -52,6 +53,9 @@ DEFAULT_MAX_EDGES = 450
 _MAX_PASSES = 30
 #: 残差社区标记（超出 max_nodes 时把小社区并入此组）
 _OTHER_COMMUNITY = -1
+#: 节点级视图的默认捆绑强度（§7.14：0.45 时同社区对连线中点离散度下降约一半，
+#: 且端点仍逐位不动；调到 1.0 会挤成一束，读不出"哪条连到谁"）
+DEFAULT_BUNDLE_STRENGTH = 0.45
 
 
 def _normalize_edges(edges: Sequence[Any]) -> list[tuple[str, str, float]]:
@@ -457,7 +461,28 @@ def build_large_graph_spec(
         merged = 0
 
     kept_edges, dropped = apply_lod(visible_edges, max_edges=max_edges)
-    spec = build_network_spec(visible_nodes, kept_edges, **kwargs)
+    # 边捆绑（P3.2）：只在**节点级**视图有意义。
+    # 社区视图里的超节点本身就是"一束原始边"（weight = 原始边数），再捆绑一层
+    # 只是把同一根线弯一下，没有信息增益 —— 所以那里显式关闭。
+    bundle_strength = kwargs.pop("bundle", None)
+    if bundle_strength is None:
+        bundle_strength = DEFAULT_BUNDLE_STRENGTH if zoom == "node" else 0.0
+    bundle_groups = None
+    if zoom == "node" and bundle_strength > 0.0:
+        # 复用刚算出来的社区：锚点落在社区质心上，跨社区的长边才会成束。
+        bundle_groups = {
+            str(node.get("id", "")) if isinstance(node, Mapping) else str(node): communities[
+                str(node.get("id", "")) if isinstance(node, Mapping) else str(node)
+            ]
+            for node in visible_nodes
+        }
+    spec = build_network_spec(
+        visible_nodes,
+        kept_edges,
+        bundle=bundle_strength,
+        bundle_groups=bundle_groups,
+        **kwargs,
+    )
 
     spec.stats.update(
         {

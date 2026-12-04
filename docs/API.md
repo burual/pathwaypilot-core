@@ -698,6 +698,7 @@ python -m sources.kegg --list-organism hsa --limit 40 --skip-existing --no-proxy
 | `min_similarity` | float | `0.08` | 连边阈值：两条通路基因集合的 Jaccard 下限（0–1） |
 | `label_top_n` | int | `20` | 标签名额（按相关性取 Top-N） |
 | `iterations` | int | `120` | 力导向迭代上限（10–500） |
+| `bundle` | float | `0.0` | 边捆绑强度（0–1）。0 = 关闭、连线是直线；0.3–0.6 把同一对分组之间的连线拉成互相靠拢的曲线。**只改 trace 的绘制坐标**，`edges` 里的 `source`/`target` 不变；启用后 `stats.edge_bundle.applied=true`，且 `crossings_per_1k_pairs` 等布局指标仍只描述直线骨架 |
 | `on_bad_layout` | string | `degrade` | 布局质量门不达标时：`degrade`（无任何边时改出相关性排序条形图）/ `report`（保留网络图，只写 warnings） |
 | `stable` | bool | `true` | 复用上一次布局（增量布局）。关掉则每次从头布局 |
 

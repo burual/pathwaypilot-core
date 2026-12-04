@@ -16,6 +16,9 @@ qrels.jsonl     定稿的标注（入库）
 labels.json     标注过程状态（机器文件，不入库）
 metrics.py      nDCG@k / Recall@k / MRR@k / MAP@k
 bench_render.py 渲染 p95 基准（布局 + 度量 + 质量门，可复跑）
+bench_bundle.py 边捆绑基准（束内中点离散度 / 偏离弦 / 耗时，可复跑）
+sample_gold.py  分层抽 20 条做第二意见复核（只出审阅表，不判等级）
+gold_review.py  AI 第二意见定级 → gold.jsonl（**不是人工金标**）
 runs/bm25.jsonl 当前 BM25 的 top-50（改进前的对照基线）
 ```
 
