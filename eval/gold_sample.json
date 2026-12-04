@@ -1,0 +1,1580 @@
+{
+  "meta": {
+    "seed": 20261204,
+    "sampled_at": "2026-12-04T09:35:51.742513+08:00",
+    "quota": {
+      "functional": 8,
+      "exact": 2,
+      "alias": 2,
+      "zh": 2,
+      "gene": 2,
+      "ambiguous": 2,
+      "noisy": 1,
+      "unanswerable": 1
+    },
+    "n": 20,
+    "note": "审阅表，等级未填；复核结果写入 gold.jsonl + manifest"
+  },
+  "queries": [
+    {
+      "qid": "q03",
+      "text": "homologous recombination",
+      "stratum": "exact",
+      "expect": "hsa03440 排第 1",
+      "candidates": [
+        {
+          "id": "hsa03440",
+          "name": "Homologous recombination",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03450",
+          "name": "Non-homologous end-joining",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03083",
+          "name": "Polycomb repressive complex",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04130",
+          "name": "SNARE interactions in vesicular transport",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03272",
+          "name": "Virion - Hepatitis viruses",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03018",
+          "name": "RNA degradation",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03267",
+          "name": "Virion - Adenovirus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03273",
+          "name": "Virion - Lassa virus and SFTS virus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03430",
+          "name": "Mismatch repair",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03460",
+          "name": "Fanconi anemia pathway",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03250",
+          "name": "Viral life cycle - HIV-1",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03420",
+          "name": "Nucleotide excision repair",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04120",
+          "name": "Ubiquitin mediated proteolysis",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03264",
+          "name": "Virion - Flavivirus and Alphavirus",
+          "category": "Genetic Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q06",
+      "text": "ferroptosis",
+      "stratum": "exact",
+      "expect": "hsa04216 排第 1",
+      "candidates": [
+        {
+          "id": "hsa04216",
+          "name": "Ferroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04530",
+          "name": "Tight junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04217",
+          "name": "Necroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04810",
+          "name": "Regulation of actin cytoskeleton",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04510",
+          "name": "Focal adhesion",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04550",
+          "name": "Signaling pathways regulating pluripotency of stem cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04820",
+          "name": "Cytoskeleton in muscle cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04110",
+          "name": "Cell cycle",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04115",
+          "name": "p53 signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04218",
+          "name": "Cellular senescence",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04814",
+          "name": "Motor proteins",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04156",
+          "name": "Integrated stress response (ISR) signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04215",
+          "name": "Apoptosis - multiple species",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04520",
+          "name": "Adherens junction",
+          "category": "Cellular Processes"
+        }
+      ]
+    },
+    {
+      "qid": "q11",
+      "text": "NF-kB signaling",
+      "stratum": "alias",
+      "expect": "hsa04064（NF-kappa B）",
+      "candidates": [
+        {
+          "id": "hsa04064",
+          "name": "NF-kappa B signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04115",
+          "name": "p53 signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04010",
+          "name": "MAPK signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04012",
+          "name": "ErbB signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04014",
+          "name": "Ras signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04015",
+          "name": "Rap1 signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04310",
+          "name": "Wnt signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04330",
+          "name": "Notch signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04340",
+          "name": "Hedgehog signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04390",
+          "name": "Hippo signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04370",
+          "name": "VEGF signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04371",
+          "name": "Apelin signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04350",
+          "name": "TGF-beta signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04630",
+          "name": "JAK-STAT signaling pathway",
+          "category": "Environmental Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q16",
+      "text": "ISR",
+      "stratum": "alias",
+      "expect": "hsa04156（Integrated stress response）",
+      "candidates": [
+        {
+          "id": "hsa04156",
+          "name": "Integrated stress response (ISR) signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04215",
+          "name": "Apoptosis - multiple species",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04540",
+          "name": "Gap junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04115",
+          "name": "p53 signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04210",
+          "name": "Apoptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04820",
+          "name": "Cytoskeleton in muscle cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04218",
+          "name": "Cellular senescence",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04520",
+          "name": "Adherens junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04510",
+          "name": "Focal adhesion",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04530",
+          "name": "Tight junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04810",
+          "name": "Regulation of actin cytoskeleton",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04216",
+          "name": "Ferroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04217",
+          "name": "Necroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04550",
+          "name": "Signaling pathways regulating pluripotency of stem cells",
+          "category": "Cellular Processes"
+        }
+      ]
+    },
+    {
+      "qid": "q19",
+      "text": "how does a cell decide to die after DNA damage",
+      "stratum": "functional",
+      "expect": "hsa04210（Apoptosis）、hsa04115（p53）为 2 分；04215/04217 可 1 分",
+      "candidates": [
+        {
+          "id": "hsa04115",
+          "name": "p53 signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa03030",
+          "name": "DNA replication",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04210",
+          "name": "Apoptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04510",
+          "name": "Focal adhesion",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04520",
+          "name": "Adherens junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04215",
+          "name": "Apoptosis - multiple species",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04810",
+          "name": "Regulation of actin cytoskeleton",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04218",
+          "name": "Cellular senescence",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04110",
+          "name": "Cell cycle",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04820",
+          "name": "Cytoskeleton in muscle cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04550",
+          "name": "Signaling pathways regulating pluripotency of stem cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04216",
+          "name": "Ferroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04217",
+          "name": "Necroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04530",
+          "name": "Tight junction",
+          "category": "Cellular Processes"
+        }
+      ]
+    },
+    {
+      "qid": "q20",
+      "text": "repair of double strand breaks",
+      "stratum": "functional",
+      "expect": "hsa03440（HR）、hsa03450（NHEJ）都应 2 分",
+      "candidates": [
+        {
+          "id": "hsa03430",
+          "name": "Mismatch repair",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03410",
+          "name": "Base excision repair",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03420",
+          "name": "Nucleotide excision repair",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa01230",
+          "name": "Biosynthesis of amino acids",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa01040",
+          "name": "Biosynthesis of unsaturated fatty acids",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa04810",
+          "name": "Regulation of actin cytoskeleton",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04550",
+          "name": "Signaling pathways regulating pluripotency of stem cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa03273",
+          "name": "Virion - Lassa virus and SFTS virus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03450",
+          "name": "Non-homologous end-joining",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03440",
+          "name": "Homologous recombination",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03018",
+          "name": "RNA degradation",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03460",
+          "name": "Fanconi anemia pathway",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03266",
+          "name": "Virion - Herpesvirus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03250",
+          "name": "Viral life cycle - HIV-1",
+          "category": "Genetic Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q21",
+      "text": "receptor tyrosine kinase signaling",
+      "stratum": "functional",
+      "expect": "hsa04012（ErbB）、hsa04014（Ras）为主",
+      "candidates": [
+        {
+          "id": "hsa04115",
+          "name": "p53 signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04010",
+          "name": "MAPK signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04012",
+          "name": "ErbB signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04014",
+          "name": "Ras signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04015",
+          "name": "Rap1 signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04310",
+          "name": "Wnt signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04330",
+          "name": "Notch signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04340",
+          "name": "Hedgehog signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04390",
+          "name": "Hippo signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04370",
+          "name": "VEGF signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04371",
+          "name": "Apelin signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04350",
+          "name": "TGF-beta signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04630",
+          "name": "JAK-STAT signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04392",
+          "name": "Hippo signaling pathway - multiple species",
+          "category": "Environmental Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q22",
+      "text": "cell cycle checkpoints",
+      "stratum": "functional",
+      "expect": "hsa04110 为 2 分",
+      "candidates": [
+        {
+          "id": "hsa04110",
+          "name": "Cell cycle",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa01320",
+          "name": "Sulfur cycle",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa03250",
+          "name": "Viral life cycle - HIV-1",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04218",
+          "name": "Cellular senescence",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04820",
+          "name": "Cytoskeleton in muscle cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04550",
+          "name": "Signaling pathways regulating pluripotency of stem cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04210",
+          "name": "Apoptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04216",
+          "name": "Ferroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04217",
+          "name": "Necroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04510",
+          "name": "Focal adhesion",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04520",
+          "name": "Adherens junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04530",
+          "name": "Tight junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04540",
+          "name": "Gap junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04814",
+          "name": "Motor proteins",
+          "category": "Cellular Processes"
+        }
+      ]
+    },
+    {
+      "qid": "q23",
+      "text": "inflammatory programmed necrosis",
+      "stratum": "functional",
+      "expect": "hsa04217（Necroptosis）为 2 分",
+      "candidates": [
+        {
+          "id": "hsa04217",
+          "name": "Necroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04814",
+          "name": "Motor proteins",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04210",
+          "name": "Apoptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04218",
+          "name": "Cellular senescence",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04156",
+          "name": "Integrated stress response (ISR) signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04520",
+          "name": "Adherens junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04540",
+          "name": "Gap junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04510",
+          "name": "Focal adhesion",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04820",
+          "name": "Cytoskeleton in muscle cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04110",
+          "name": "Cell cycle",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04115",
+          "name": "p53 signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04810",
+          "name": "Regulation of actin cytoskeleton",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04216",
+          "name": "Ferroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04550",
+          "name": "Signaling pathways regulating pluripotency of stem cells",
+          "category": "Cellular Processes"
+        }
+      ]
+    },
+    {
+      "qid": "q24",
+      "text": "how cells respond to low oxygen",
+      "stratum": "functional",
+      "expect": "hsa04370（VEGF）为 1–2 分；语料无 HIF-1 通路，允许没有 2 分",
+      "candidates": [
+        {
+          "id": "hsa04370",
+          "name": "VEGF signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04820",
+          "name": "Cytoskeleton in muscle cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04550",
+          "name": "Signaling pathways regulating pluripotency of stem cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04330",
+          "name": "Notch signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04630",
+          "name": "JAK-STAT signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04310",
+          "name": "Wnt signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04390",
+          "name": "Hippo signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04012",
+          "name": "ErbB signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04392",
+          "name": "Hippo signaling pathway - multiple species",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04064",
+          "name": "NF-kappa B signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04371",
+          "name": "Apelin signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04340",
+          "name": "Hedgehog signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04010",
+          "name": "MAPK signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04014",
+          "name": "Ras signaling pathway",
+          "category": "Environmental Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q25",
+      "text": "ubiquitin tagging and protein degradation",
+      "stratum": "functional",
+      "expect": "hsa04120、hsa03050 都 2 分",
+      "candidates": [
+        {
+          "id": "hsa03050",
+          "name": "Proteasome",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04814",
+          "name": "Motor proteins",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04120",
+          "name": "Ubiquitin mediated proteolysis",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa00071",
+          "name": "Fatty acid degradation",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa03018",
+          "name": "RNA degradation",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa00040",
+          "name": "Pentose and glucuronate interconversions",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00051",
+          "name": "Fructose and mannose metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00053",
+          "name": "Ascorbate and aldarate metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00500",
+          "name": "Starch and sucrose metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00630",
+          "name": "Glyoxylate and dicarboxylate metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00250",
+          "name": "Alanine, aspartate and glutamate metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00260",
+          "name": "Glycine, serine and threonine metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa03264",
+          "name": "Virion - Flavivirus and Alphavirus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03265",
+          "name": "Virion - Ebolavirus, Lyssavirus and Morbillivirus",
+          "category": "Genetic Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q26",
+      "text": "vesicle fusion with the plasma membrane",
+      "stratum": "functional",
+      "expect": "hsa04130（SNARE）为 2 分",
+      "candidates": [
+        {
+          "id": "hsa04130",
+          "name": "SNARE interactions in vesicular transport",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04122",
+          "name": "Sulfur relay system",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03450",
+          "name": "Non-homologous end-joining",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03420",
+          "name": "Nucleotide excision repair",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03410",
+          "name": "Base excision repair",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03273",
+          "name": "Virion - Lassa virus and SFTS virus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04120",
+          "name": "Ubiquitin mediated proteolysis",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03271",
+          "name": "Virion - Rotavirus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03018",
+          "name": "RNA degradation",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03050",
+          "name": "Proteasome",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03264",
+          "name": "Virion - Flavivirus and Alphavirus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03266",
+          "name": "Virion - Herpesvirus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03440",
+          "name": "Homologous recombination",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03250",
+          "name": "Viral life cycle - HIV-1",
+          "category": "Genetic Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q32",
+      "text": "铁死亡",
+      "stratum": "zh",
+      "expect": "hsa04216 为 2 分",
+      "candidates": [
+        {
+          "id": "hsa04216",
+          "name": "Ferroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04810",
+          "name": "Regulation of actin cytoskeleton",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04215",
+          "name": "Apoptosis - multiple species",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04540",
+          "name": "Gap junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04530",
+          "name": "Tight junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04814",
+          "name": "Motor proteins",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04510",
+          "name": "Focal adhesion",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04217",
+          "name": "Necroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04820",
+          "name": "Cytoskeleton in muscle cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04115",
+          "name": "p53 signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04110",
+          "name": "Cell cycle",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04156",
+          "name": "Integrated stress response (ISR) signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04210",
+          "name": "Apoptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04218",
+          "name": "Cellular senescence",
+          "category": "Cellular Processes"
+        }
+      ]
+    },
+    {
+      "qid": "q34",
+      "text": "氧化磷酸化",
+      "stratum": "zh",
+      "expect": "hsa00190 为 2 分",
+      "candidates": [
+        {
+          "id": "hsa00190",
+          "name": "Oxidative phosphorylation",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00561",
+          "name": "Glycerolipid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00592",
+          "name": "alpha-Linolenic acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00040",
+          "name": "Pentose and glucuronate interconversions",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00564",
+          "name": "Glycerophospholipid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00052",
+          "name": "Galactose metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00250",
+          "name": "Alanine, aspartate and glutamate metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00120",
+          "name": "Primary bile acid biosynthesis",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00620",
+          "name": "Pyruvate metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00565",
+          "name": "Ether lipid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00053",
+          "name": "Ascorbate and aldarate metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00051",
+          "name": "Fructose and mannose metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00230",
+          "name": "Purine metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa01210",
+          "name": "2-Oxocarboxylic acid metabolism",
+          "category": "Metabolism"
+        }
+      ]
+    },
+    {
+      "qid": "q35",
+      "text": "BRCA1",
+      "stratum": "gene",
+      "expect": "含 BRCA1 节点的通路自动判 2 分",
+      "candidates": [
+        {
+          "id": "hsa03440",
+          "name": "Homologous recombination",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03460",
+          "name": "Fanconi anemia pathway",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04120",
+          "name": "Ubiquitin mediated proteolysis",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04122",
+          "name": "Sulfur relay system",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03272",
+          "name": "Virion - Hepatitis viruses",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03430",
+          "name": "Mismatch repair",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03420",
+          "name": "Nucleotide excision repair",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03030",
+          "name": "DNA replication",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03264",
+          "name": "Virion - Flavivirus and Alphavirus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04130",
+          "name": "SNARE interactions in vesicular transport",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03267",
+          "name": "Virion - Adenovirus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03250",
+          "name": "Viral life cycle - HIV-1",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03271",
+          "name": "Virion - Rotavirus",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa03083",
+          "name": "Polycomb repressive complex",
+          "category": "Genetic Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q39",
+      "text": "STAT3",
+      "stratum": "gene",
+      "expect": "含 STAT3 节点的通路自动判 2 分（2 条）",
+      "candidates": [
+        {
+          "id": "hsa04550",
+          "name": "Signaling pathways regulating pluripotency of stem cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04630",
+          "name": "JAK-STAT signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04215",
+          "name": "Apoptosis - multiple species",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04216",
+          "name": "Ferroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04218",
+          "name": "Cellular senescence",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04520",
+          "name": "Adherens junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04820",
+          "name": "Cytoskeleton in muscle cells",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04510",
+          "name": "Focal adhesion",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04156",
+          "name": "Integrated stress response (ISR) signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04530",
+          "name": "Tight junction",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04810",
+          "name": "Regulation of actin cytoskeleton",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04110",
+          "name": "Cell cycle",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04217",
+          "name": "Necroptosis",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa04540",
+          "name": "Gap junction",
+          "category": "Cellular Processes"
+        }
+      ]
+    },
+    {
+      "qid": "q42",
+      "text": "Hippo",
+      "stratum": "ambiguous",
+      "expect": "hsa04390 为 2 分；hsa04392（multiple species）为 1 分",
+      "candidates": [
+        {
+          "id": "hsa04390",
+          "name": "Hippo signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04392",
+          "name": "Hippo signaling pathway - multiple species",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04064",
+          "name": "NF-kappa B signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04010",
+          "name": "MAPK signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04015",
+          "name": "Rap1 signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04340",
+          "name": "Hedgehog signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04370",
+          "name": "VEGF signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04012",
+          "name": "ErbB signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04371",
+          "name": "Apelin signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04310",
+          "name": "Wnt signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04014",
+          "name": "Ras signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04330",
+          "name": "Notch signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04350",
+          "name": "TGF-beta signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04630",
+          "name": "JAK-STAT signaling pathway",
+          "category": "Environmental Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q43",
+      "text": "fatty acid",
+      "stratum": "ambiguous",
+      "expect": "hsa01212 为 2 分；00061/00062/00071/01040 为 1–2 分",
+      "candidates": [
+        {
+          "id": "hsa01212",
+          "name": "Fatty acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00061",
+          "name": "Fatty acid biosynthesis",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00062",
+          "name": "Fatty acid elongation",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00071",
+          "name": "Fatty acid degradation",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa01040",
+          "name": "Biosynthesis of unsaturated fatty acids",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00590",
+          "name": "Arachidonic acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00591",
+          "name": "Linoleic acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa01210",
+          "name": "2-Oxocarboxylic acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa01230",
+          "name": "Biosynthesis of amino acids",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00120",
+          "name": "Primary bile acid biosynthesis",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00592",
+          "name": "alpha-Linolenic acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00660",
+          "name": "C5-Branched dibasic acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00010",
+          "name": "Glycolysis / Gluconeogenesis",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00040",
+          "name": "Pentose and glucuronate interconversions",
+          "category": "Metabolism"
+        }
+      ]
+    },
+    {
+      "qid": "q48",
+      "text": "signalng pathway",
+      "stratum": "noisy",
+      "expect": "约 14 条 signaling 通路，按与「泛 signaling」的相关度给分",
+      "candidates": [
+        {
+          "id": "hsa00030",
+          "name": "Pentose phosphate pathway",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa04115",
+          "name": "p53 signaling pathway",
+          "category": "Cellular Processes"
+        },
+        {
+          "id": "hsa03460",
+          "name": "Fanconi anemia pathway",
+          "category": "Genetic Information Processing"
+        },
+        {
+          "id": "hsa04010",
+          "name": "MAPK signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04012",
+          "name": "ErbB signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04014",
+          "name": "Ras signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04015",
+          "name": "Rap1 signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04310",
+          "name": "Wnt signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04330",
+          "name": "Notch signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04340",
+          "name": "Hedgehog signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04390",
+          "name": "Hippo signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04370",
+          "name": "VEGF signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04371",
+          "name": "Apelin signaling pathway",
+          "category": "Environmental Information Processing"
+        },
+        {
+          "id": "hsa04350",
+          "name": "TGF-beta signaling pathway",
+          "category": "Environmental Information Processing"
+        }
+      ]
+    },
+    {
+      "qid": "q50",
+      "text": "自噬",
+      "stratum": "unanswerable",
+      "expect": "同上，全部 0",
+      "candidates": [
+        {
+          "id": "hsa01320",
+          "name": "Sulfur cycle",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00920",
+          "name": "Sulfur metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00500",
+          "name": "Starch and sucrose metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00230",
+          "name": "Purine metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00592",
+          "name": "alpha-Linolenic acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00051",
+          "name": "Fructose and mannose metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa01232",
+          "name": "Nucleotide metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00591",
+          "name": "Linoleic acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00561",
+          "name": "Glycerolipid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00040",
+          "name": "Pentose and glucuronate interconversions",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00190",
+          "name": "Oxidative phosphorylation",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00010",
+          "name": "Glycolysis / Gluconeogenesis",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa01212",
+          "name": "Fatty acid metabolism",
+          "category": "Metabolism"
+        },
+        {
+          "id": "hsa00140",
+          "name": "Steroid hormone biosynthesis",
+          "category": "Metabolism"
+        }
+      ]
+    }
+  ]
+}

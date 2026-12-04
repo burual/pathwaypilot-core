@@ -805,6 +805,17 @@ Edge 拦掉了 `file://` 页面触发的下载，标注只存在浏览器 `local
 等级分布 58×2 / 67×1 / 497×0。**这不是人工金标，不能用于"人工标注上 NDCG 提升"
 的对外声明**；正式结论前至少抽检 20 条 query 双盲复核。
 
+**抽检 20 条的第二意见（AI 复核，仍非人工金标）**：`eval/sample_gold.py` 分层抽
+20 条（functional 全量 8 + 其余层配额，seed=20261204 可复现），只出审阅表不判定
+等级；`eval/gold_review.py` 基于通路名语义 + KGML 节点表（基因通道客观验证）独立
+定级，写入 `eval/gold.jsonl`（68 条）+ `eval/gold_manifest.json`（`reviewer=ai-review`,
+`is_human_gold=false`，逐条判据）。抽样不读既有 qrels、复核不抄 `assistant_labels.GOLD`，
+避免退化成抄答案。在这 20 条上第二意见比代理标注**更严格**
+（ALL nDCG@10 0.8012 vs 代理 0.8571，因部分 2 分降为 1 分、理想 DCG 变大）——
+恰好说明标注口径直接影响指标、真正人工复核不可省。用
+`python -m eval.metrics --qrels eval/gold.jsonl --run eval/runs/hybrid.jsonl --queries eval/queries.jsonl`
+可复算该视角；验收表 ⚠️ 不因此解除。
+
 **造池缺陷与修复**：q19/q23/q24/q25/q26/q28 的 `expect` 金标没被 BM25 或 probe
 召回，池里根本没有正确通路，理想 DCG 恒为 0。这 6 条通路现在由 `build_pool.py`
 强制入池（`GOLD_EXTRAS`），且只改候选池、**不改基线 run**（md5 校验 `bm25.jsonl`
@@ -877,7 +888,7 @@ Edge 拦掉了 `file://` 页面触发的下载，标注只存在浏览器 `local
 | 指标 | 目标 | 现状 |
 |---|---|---|
 | 检索 Recall@20（50 query） | ≥ 0.80 | ⚠️ 代理标注下基线 **0.4655** → P2 **0.7991** → P2.5 **0.8720**（§7.8/7.11）。全部 8 层过线；非人工金标，只可作开发期对照 |
-| 检索 NDCG@10 | ≥ 0.65 | ⚠️ 代理标注下基线 **0.4373** → P2 **0.7940** → P2.5 **0.8615**（§7.8/7.11）。8 层全过线，`functional` 0.320→0.725；仍待人工抽检转金标 |
+| 检索 NDCG@10 | ≥ 0.65 | ⚠️ 代理标注下基线 **0.4373** → P2 **0.7940** → P2.5 **0.8615**（§7.8/7.11）。8 层全过线，`functional` 0.320→0.725；AI 第二意见（20 条）0.8012，更严格但仍非人工金标，⚠️ 不解除 |
 | MMR 子图多样性（平均两两 Jaccard） | ≤ 0.35（**本语料不适用**） | 实测 0.005–0.055：91 条人类通路的基因集本身重叠就很低，这个阈值没有区分力。改用下面两条 |
 | MMR 是否真的换掉了候选（`topk_overlap / selected`） | < 0.90 | ✅ `signaling` 10/12、`pathway` 9/12、`metabolism` 9/12；`cell` 与 `dna repair` 为 1.00 并报 `effective=false`（诚实退化，不计失败） |
 | MMR 后边数保留率（vs top-k） | ≥ 0.40 | ✅ 实测 0.42–1.17（`floor=0.2`，`metabolism` 反超）；`floor=0` 时为 0.10–0.29，已废弃该配置 |

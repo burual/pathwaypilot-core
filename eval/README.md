@@ -107,6 +107,16 @@ python -m eval.metrics --qrels eval/qrels.jsonl --run eval/runs/bm25.jsonl --jso
 - 622 条人工候选 + 84 条客观标注；等级分布 58×2 / 67×1 / 497×0。
 - **不能**用它对外声称"人工标注上的 NDCG 提升"。正式结论前至少抽检 20 条
   query 双盲复核。
+- 已做抽检的第二意见（`gold.jsonl`，AI 复核，**仍非人工金标**）：
+  ```bash
+  python -m eval.sample_gold    # 分层抽 20 条 -> gold_sample.json（只出审阅表，不判等级）
+  python -m eval.gold_review    # 独立定级 -> gold.jsonl + gold_manifest.json
+  python -m eval.metrics --qrels eval/gold.jsonl --run eval/runs/hybrid.jsonl --queries eval/queries.jsonl
+  ```
+  `gold_manifest.json` 写明 `reviewer=ai-review` / `is_human_gold=false` 与逐条判据。
+  第二意见不读既有 qrels、不抄代理 GOLD，避免退化成抄答案。它在 20 条上比代理
+  标注更严格（nDCG@10 0.8012 vs 0.8571），说明标注口径直接影响指标 —— ⚠️ 验收
+  表不因此解除，真正的人工双盲复核仍不可省。
 - `q19/q23/q24/q25/q26/q28` 的正确答案原本不在候选池里（BM25 零命中且 probe
   没救回来），现在由 `build_pool.py` 里的 `GOLD_EXTRAS` 强制入池；基线 run
   不受影响。

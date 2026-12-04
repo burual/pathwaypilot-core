@@ -1,0 +1,33 @@
+{
+  "reviewer": "ai-review",
+  "is_human_gold": false,
+  "sampled_at": "2026-12-04T09:35:51.742513+08:00",
+  "reviewed_at": "2026-12-04T09:35:52.096603+08:00",
+  "seed": 20261204,
+  "n_queries": 20,
+  "n_labels": 68,
+  "method": "通路名领域语义 + KGML 节点表客观验证（基因通道）",
+  "disclaimer": "AI 第二意见，非人工金标；不可用于'人工标注上指标提升'的对外声明。正式结论仍需至少 20 条 query 的真正人工双盲复核。",
+  "rationales": {
+    "q03": "HR=2；NHEJ/Fanconi 同为 DSB 修复=1；MMR/NER 属其他修复分支=1",
+    "q06": "Ferroptosis=2；Necroptosis/Apoptosis 同属调节性细胞死亡=1",
+    "q11": "NF-kappa B 通路即答案；其余 signaling 通路非同家族=0",
+    "q16": "ISR=2；ISR 下游可致凋亡，Apoptosis=1",
+    "q19": "DNA 损伤后命运决定=p53+Apoptosis=2；其他 RCD 与衰老=1",
+    "q20": "DSB 修复=HR+NHEJ=2；Fanconi 参与 HR 修复=1；BER/MMR 非 DSB=0",
+    "q21": "RTK 典型=ErbB/Ras=2；MAPK/Rap1/VEGF/JAK-STAT 为下游或同家族=1",
+    "q22": "Cell cycle=2；Senescence 为周期停滞结局=1",
+    "q23": "炎症性程序性坏死=Necroptosis=2；Apoptosis 机制不同=0",
+    "q24": "低氧应答主通路=VEGF=2；语料无 HIF-1",
+    "q25": "泛素标记+蛋白降解=Ubiquitin mediated proteolysis+Proteasome=2",
+    "q26": "囊泡与质膜融合=SNARE=2",
+    "q32": "铁死亡=Ferroptosis=2；其他 RCD=1",
+    "q34": "氧化磷酸化=Oxidative phosphorylation=2",
+    "q35": "KGML 节点表：BRCA1 位于 HR/Fanconi/Ubiquitin proteolysis",
+    "q39": "KGML 节点表：STAT3 位于 JAK-STAT/多能性通路",
+    "q42": "Hippo=2；multiple species 变体=1",
+    "q43": "Fatty acid metabolism=2；biosynthesis/elongation/degradation 等子集=1",
+    "q48": "拼写变体 signalng=signaling；所有 signaling 通路=1",
+    "q50": "自噬语料无对应通路（无 Autophagy），全 0"
+  }
+}
