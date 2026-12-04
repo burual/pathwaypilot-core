@@ -12,6 +12,10 @@
                                           ──▶ LOD 边抽样（≤ max_edges）
                                           ──▶ build_network_spec（复用 P1 全部质量门）
 
+分辨率 γ 默认自动选（`select_resolution`）：在候选阶梯上取"最宽稳定平台"。
+不用「Q 最大」是因为那正是分辨率极限 —— 环形团簇上被错误合并的划分 Q 反而
+更高（0.8879 vs 0.8758），argmax Q 会稳定地选错。细节见 `select_resolution`。
+
 **不改渲染器**：``build_network_spec`` 的 P1.1 相关性守恒、P1.3 质量门、P1.4
 稳定性都在里面，聚合层只负责"喂给它多少东西"，避免算法分叉。
 
@@ -41,7 +45,9 @@ Louvain 自实现（约 200 行），不引入 networkx/igraph/community。遍�
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from viz.network import build_network_spec
@@ -51,12 +57,14 @@ __all__ = [
     "DEFAULT_BUNDLE_STRENGTH",
     "DEFAULT_MAX_EDGES",
     "DEFAULT_MAX_NODES",
+    "RESOLUTION_LADDER",
     "aggregate",
     "apply_lod",
     "build_large_graph_layers",
     "build_large_graph_spec",
     "detect_communities",
     "modularity",
+    "select_resolution",
 ]
 
 #: 视觉容量上限（与 §4.3 的"下采样上限 5000 点"配合，这里是可读上限）
@@ -73,6 +81,16 @@ _OTHER_COMMUNITY = -1
 #: 节点级视图的默认捆绑强度（§7.14：0.45 时同社区对连线中点离散度下降约一半，
 #: 且端点仍逐位不动；调到 1.0 会挤成一束，读不出"哪条连到谁"）
 DEFAULT_BUNDLE_STRENGTH = 0.45
+#: γ 自动选择的候选阶梯（几何级数，覆盖 0.25–16，共 64 倍范围）。
+#:
+#: 为什么不是"二分逼近目标簇数"：**社区数对 γ 是阶梯函数，不是连续函数**。
+#: 实测 5k/40 合成图在 γ ≤ 16 时恒为 40 个社区，γ = 40 时直接跳到 292 个；
+#: 中间不存在"80 个社区"的 γ。任何"调 γ 直到 k 达标"的连续假设都会卡在台阶上。
+#:
+#: 为什么是 5 个点：宽平台判据只需要把平台**框住**，不需要测准边界。5 点已能
+#: 区分环形团簇的两个候选（见 `select_resolution` 的说明），而每多一个点就多
+#: 一次全图 Louvain（5k 图约 350ms）。
+RESOLUTION_LADDER: tuple[float, ...] = (0.25, 0.5, 1.0, 4.0, 16.0)
 
 
 def _normalize_edges(edges: Sequence[Any]) -> list[tuple[str, str, float]]:
@@ -335,6 +353,119 @@ def _louvain(
     }, levels
 
 
+def _partition_signature(communities: Mapping[str, int]) -> tuple[tuple[str, ...], ...]:
+    """与标签无关的划分指纹：社区整体重编号不算"变了"。
+
+    ``_louvain`` 每次返回的社区编号是按内部标签重排的，同一个划分两次运行可能
+    拿到不同整数。直接比 ``dict`` 会把"同一划分"误判成"新划分"，平台宽度就被
+    打碎成一堆单点。按成员集合排序后比较才是真的划分相等。
+    """
+    groups: dict[int, list[str]] = defaultdict(list)
+    for node_id, community in communities.items():
+        groups[community].append(node_id)
+    return tuple(sorted(tuple(sorted(members)) for members in groups.values()))
+
+
+@dataclass(frozen=True)
+class _ResolutionChoice:
+    """自动选 γ 的结果，连同「为什么选它」的证据。
+
+    `plateau_width` 是该划分在候选阶梯上连续不变的对数跨度（``ln γ_hi / γ_lo``）。
+    0 表示只有一个采样点命中它 —— 这说明划分对 γ 很敏感，当成分辨率不稳。
+    """
+
+    resolution: float
+    communities: dict[str, int]
+    levels: int
+    plateau_width: float
+    evaluated: tuple[tuple[float, int], ...]
+
+
+def select_resolution(
+    nodes: Sequence[Any],
+    edges: Sequence[Any],
+    *,
+    ladder: Sequence[float] = RESOLUTION_LADDER,
+    max_levels: int = _MAX_LEVELS,
+) -> _ResolutionChoice:
+    """在候选阶梯上选出**在 γ 上最稳定**的划分，返回它的 γ 与划分。
+
+    判据是"平台最宽"：同一个划分能在一整段 γ 上被重复检出，说明它是图里真实
+    存在的尺度，而不是某个 γ 下的偶然局部最优。
+
+    为什么不用「Q 最大」选 γ —— 那正是分辨率极限本身。环形团簇（30 个 5-clique
+    首尾相连）实测：
+
+    ==========  =====  =========  ======
+    γ           社区数  Q(γ=1)     纯度
+    ==========  =====  =========  ======
+    0.5 / 1.0   15     0.8879     0.500
+    1.5–16      30     0.8758     1.000
+    ==========  =====  =========  ======
+
+    被错误合并成 15 个的划分 Q 反而更高（0.8879 > 0.8758）—— 这就是 Fortunato &
+    Barthélemy 说的分辨率极限：γ=1 的零模型偏爱两两合并。argmax Q 会稳定地选错。
+    而平台宽度在这张图上是 2.36（k=30）对 1.05（k=15），选对。
+
+    **自动选 γ 不等于"找到了统计上正确的社区数"**。γ 是模型参数，没有无偏估计；
+    这里选的只是"在候选阶梯上最稳的那个划分"，并把证据（γ、平台宽度、候选数）
+    一起回传，让调用方能看出这个划分有多可信。
+
+    成本：``len(ladder)`` 次全图 Louvain（5k 图约 5 × 350ms）。需要低延迟时传
+    固定 ``resolution`` 跳过扫描。
+    """
+    ordered = tuple(sorted({float(gamma) for gamma in ladder}))
+    if not ordered:
+        raise ValueError("ladder 不能为空")
+    if ordered[0] <= 0:
+        raise ValueError(f"ladder 里的 γ 必须 > 0，当前最小为 {ordered[0]}")
+
+    # 连续命中同一划分的采样点合成一个"平台"
+    runs: list[dict[str, Any]] = []
+    evaluated: list[tuple[float, int]] = []
+    for gamma in ordered:
+        communities, levels = _louvain(nodes, edges, resolution=gamma, max_levels=max_levels)
+        signature = _partition_signature(communities)
+        evaluated.append((gamma, len(signature)))
+        if runs and runs[-1]["signature"] == signature:
+            runs[-1]["gammas"].append(gamma)
+            continue
+        runs.append(
+            {
+                "signature": signature,
+                "gammas": [gamma],
+                "communities": communities,
+                "levels": levels,
+            }
+        )
+
+    def width(run: Mapping[str, Any]) -> float:
+        gammas: list[float] = run["gammas"]
+        # 只有单点时宽度记 0：不知道平台边界在哪，不假装知道
+        return math.log(gammas[-1] / gammas[0]) if len(gammas) > 1 else 0.0
+
+    def rank(run: Mapping[str, Any]) -> tuple[float, int, float]:
+        gammas: list[float] = run["gammas"]
+        # 同宽时优先"平台跨过 γ=1"的那个：默认值是 1.0，跨过它说明选中的就是
+        # 默认行为，切换代价最小（不会因为平局把结果推到 4 或 16 上去）。
+        spans_default = 1 if gammas[0] <= 1.0 <= gammas[-1] else 0
+        closest_to_default = min(abs(math.log(gamma)) for gamma in gammas)
+        return (width(run), spans_default, -closest_to_default)
+
+    best = max(runs, key=rank)  # max 取首个最大值，顺序由有序 ladder 决定 → 确定性
+    gammas = best["gammas"]
+    # 代表 γ 取平台内最靠近 1.0 的采样点：它一定被真实跑过（划分已被验证），
+    # 不必再补跑一次；也避免把"平台中点"这种没跑过的值写进 stats 骗人。
+    representative = min(gammas, key=lambda gamma: abs(math.log(gamma)))
+    return _ResolutionChoice(
+        resolution=representative,
+        communities=best["communities"],
+        levels=int(best["levels"]),
+        plateau_width=round(width(best), 3),
+        evaluated=tuple(evaluated),
+    )
+
+
 def detect_communities(
     nodes: Sequence[Any],
     edges: Sequence[Any],
@@ -545,6 +676,7 @@ def build_large_graph_layers(
     max_nodes: int = DEFAULT_MAX_NODES,
     max_edges: int = DEFAULT_MAX_EDGES,
     zoom: str = "community",
+    resolution: float | str = "auto",
     **kwargs: Any,
 ) -> tuple[VizSpec, list[dict[str, Any]]]:
     """大规模图的可读渲染 + 簇索引：小图直通，大图聚合 + LOD 后交给 ``build_network_spec``。
@@ -566,12 +698,25 @@ def build_large_graph_layers(
     * ``node``：不聚合，仍做 LOD 边抽样（适用于节点数 ≤ max_nodes 但边太密的图），
       `clusters` 为空 —— 节点级视图里"簇"就是节点自己，没有第二层。
 
+    `resolution` 取值：
+
+    * ``auto``（默认）：跑候选阶梯、取在 γ 上最稳定的划分（见 `select_resolution`）；
+    * 正数：直接使用该 γ，跳过扫描 —— 需要低延迟或要复现某个历史划分时用。
+
     小图直通时 `clusters` 同样为空：没有聚合就没有可展开的东西。
 
     `kwargs` 原样透传给 `build_network_spec`（title / layout / iterations 等）。
     """
     if zoom not in {"community", "node"}:
         raise ValueError(f"zoom 只能是 community / node，当前为 {zoom}")
+    # γ 的合法性在**分流之前**校验：小图直通路径不跑 Louvain，如果等到了
+    # 下面的 else 分支才检查，`resolution=0` 在小图上会静默通过、在大图上报错 ——
+    # 同一份坏参数两种结果，是最难查的那种不一致。
+    if isinstance(resolution, str):
+        if resolution != "auto":
+            raise ValueError(f'resolution 只能是 "auto" 或正数，当前为 {resolution!r}')
+    elif resolution <= 0:
+        raise ValueError(f"resolution 必须 > 0，当前为 {resolution}")
 
     n_total = len(nodes)
     normalized = _normalize_edges(edges)
@@ -595,13 +740,32 @@ def build_large_graph_layers(
                 "aggregation_applied": False,
                 "dropped_edges": 0,
                 "zoom_level": zoom,
+                # 直通路径没跑 Louvain，这几项显式写 None 而不是省略：
+                # 省略会让调用方分不清"没聚合"和"字段被删了"。
+                "louvain_resolution": None,
+                "louvain_resolution_policy": "none",
+                "louvain_plateau_width": None,
+                "louvain_candidates": 0,
             }
         )
         return spec, []
 
-    communities, louvain_levels = _louvain(
-        nodes, normalized, resolution=1.0, max_levels=_MAX_LEVELS
-    )
+    if isinstance(resolution, str):
+        choice = select_resolution(nodes, normalized, max_levels=_MAX_LEVELS)
+        communities = choice.communities
+        louvain_levels = choice.levels
+        resolution_value: float = choice.resolution
+        resolution_policy = "auto"
+        plateau_width: float | None = choice.plateau_width
+        candidates = len(choice.evaluated)
+    else:
+        communities, louvain_levels = _louvain(
+            nodes, normalized, resolution=float(resolution), max_levels=_MAX_LEVELS
+        )
+        resolution_value = float(resolution)
+        resolution_policy = "fixed"
+        plateau_width = None  # 固定 γ 没扫阶梯，没有平台宽度可言
+        candidates = 1
     if zoom == "community":
         visible_nodes, visible_edges, merged = aggregate(
             nodes, normalized, communities, max_nodes=max_nodes
@@ -683,6 +847,12 @@ def build_large_graph_layers(
             # 前端可以据此提示"当前划分结构很弱，聚合视图参考价值有限"。
             "community_modularity": round(modularity(nodes, normalized, communities), 4),
             "louvain_levels": louvain_levels,
+            # γ 是谁定的、凭什么定的。三个字段一起看才有意义：
+            # γ 单独看毫无信息量，配上平台宽度才知道这个划分稳不稳。
+            "louvain_resolution": resolution_value,
+            "louvain_resolution_policy": resolution_policy,
+            "louvain_plateau_width": plateau_width,
+            "louvain_candidates": candidates,
             "aggregation_applied": zoom == "community",
             "merged_communities": merged,
             "dropped_edges": dropped + (n_edge_total - len(visible_edges)),

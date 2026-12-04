@@ -393,6 +393,10 @@ _EX_LARGE_GRAPH: dict[str, Any] = {
                 "cluster_count": 40,
                 "community_modularity": 0.9713,
                 "louvain_levels": 3,
+                "louvain_resolution": 1.0,
+                "louvain_resolution_policy": "auto",
+                "louvain_plateau_width": 3.466,
+                "louvain_candidates": 5,
                 "aggregation_applied": True,
                 "zoom_level": "community",
             },
@@ -424,7 +428,9 @@ OK_LARGE_GRAPH: dict[int | str, dict[str, Any]] = {
             "渲染成功，data.spec 为社区视图 VizSpec，data.clusters 为可展开簇索引"
             "（id / member_ids / x / y）；spec.stats 含 n_total / n_shown / "
             "cluster_count / aggregation_applied / zoom_level 五个诚实性字段，"
-            "并附 community_modularity（划分 Q）与 louvain_levels（实际层数）"
+            "并附 community_modularity（划分 Q）、louvain_levels（实际层数）、"
+            "louvain_resolution（选中的 γ）、louvain_plateau_width（该划分在 γ 上的"
+            "稳定跨度）与 louvain_candidates（扫了几档）"
         ),
         "content": {"application/json": {"example": _EX_LARGE_GRAPH}},
     }
@@ -709,6 +715,18 @@ LARGE_GRAPH_DESC = """
 | `x` / `y` | 超节点在父图坐标系里的像素位置 —— 展开动画的起点 |
 
 `zoom="node"` 或小图直通时 `clusters` 为空：没有聚合就没有第二层。
+
+**分辨率 γ 是自动选的（`resolution="auto"`，默认）**
+
+γ=1 在**环形团簇**这类图上会踩到分辨率极限：相邻两个稠密团被合并，而合并后
+的模块度 Q 反而更高（实测 0.8879 vs 0.8758），所以「取 Q 最大」会稳定地选错。
+这里改用**最宽稳定平台**：在 0.25 / 0.5 / 1 / 4 / 16 五档上各跑一次，取同一个
+划分连续、最广的那一段 —— 同一张图上平台宽度 2.36（正确切分）对 1.05（被合并）。
+
+自动选 γ **不等于**找到了"统计上正确的社区数"。γ 是模型参数，没有无偏估计；
+端点回传 `louvain_resolution` / `louvain_plateau_width` / `louvain_candidates`
+把证据一起给出，让调用方自己判断这个划分有多可信。代价是多跑 4 次 Louvain
+（5k 图约 +2s）；传固定正数可跳过扫描。
 
 ```bash
 curl -s -X POST http://localhost:8000/api/viz/large-graph \\

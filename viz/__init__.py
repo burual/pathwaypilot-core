@@ -78,9 +78,11 @@ _LAZY_EXPORTS: dict[str, str] = {
     "plot_correlation_heatmap": "viz.correlation",
     # ── P3 大规模图（社区聚合 + LOD） ──
     "DEFAULT_MAX_NODES": "viz.large_graph",
+    "RESOLUTION_LADDER": "viz.large_graph",
     "DEFAULT_MAX_EDGES": "viz.large_graph",
     "detect_communities": "viz.large_graph",
     "modularity": "viz.large_graph",
+    "select_resolution": "viz.large_graph",
     "aggregate": "viz.large_graph",
     "apply_lod": "viz.large_graph",
     "build_large_graph_layers": "viz.large_graph",
@@ -100,6 +102,7 @@ __all__ = [
     "DEFAULT_MAX_NODES",
     "DEFAULT_PALETTE",
     "ENV_PREFIX",
+    "RESOLUTION_LADDER",
     "VizConfig",
     "VolcanoResult",
     "VolcanoStats",
@@ -127,6 +130,7 @@ __all__ = [
     "plot_volcano",
     "reset_config",
     "save_figure",
+    "select_resolution",
     "venn_counts",
     "volcano_figure",
     "volcano_from_records",
@@ -174,6 +178,7 @@ if TYPE_CHECKING:  # 仅供静态分析/IDE 补全；运行时不执行
         build_large_graph_spec,
         detect_communities,
         modularity,
+        select_resolution,
     )
     from viz.ma_plot import plot_ma
     from viz.pca_plot import plot_embedding, plot_pca

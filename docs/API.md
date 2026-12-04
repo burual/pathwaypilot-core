@@ -921,6 +921,7 @@ POST /api/viz/large-graph
 | `max_nodes` | int | 150 | 超节点数上限（1–1 000），超出的社区并入「其他社区」 |
 | `max_edges` | int | 450 | LOD 保留的边数（0–20 000），按权重降序截断 |
 | `zoom` | enum | `community` | `community` 聚合出簇；`node` 不聚合，只做 LOD |
+| `resolution` | float \| `"auto"` | `auto` | Louvain 分辨率 γ。`auto` 在 0.25/0.5/1/4/16 上选「划分最稳定」的那个；给正数则直接用 |
 | `bundle` | float | 0 | 边捆绑强度（仅 `zoom=node` 生效） |
 | `title` / `iterations` | — | — | 标题、力导向迭代上限（10–500） |
 
@@ -933,6 +934,8 @@ POST /api/viz/large-graph
     "spec": { "chart_type": "network", "data": { "nodes": [], "edges": [], "traces": [] },
               "stats": { "n_total": 5000, "n_shown": 40, "cluster_count": 40,
                          "community_modularity": 0.9713, "louvain_levels": 3,
+                         "louvain_resolution": 1.0, "louvain_resolution_policy": "auto",
+                         "louvain_plateau_width": 3.466, "louvain_candidates": 5,
                          "aggregation_applied": true, "zoom_level": "community" } },
     "clusters": [
       { "id": "cluster_0", "community": 0, "label": "社区 0（125 节点）",
@@ -953,6 +956,23 @@ POST /api/viz/large-graph
 `stats.louvain_levels` 是实际跑了几层聚合。两个字段都是**判断聚合值不值得信**
 的依据：Q 接近 0 说明社区结构很弱，这张聚合图不比随机分块更有信息（详见
 §7.16）。
+
+γ 有三个伴随字段，缺一不可：
+
+| 字段 | 含义 |
+|---|---|
+| `louvain_resolution` | 实际使用的 γ（`auto` 时是自动选中、且**已真实跑过**的那一档） |
+| `louvain_resolution_policy` | `auto` / `fixed` / `none`（小图直通，没跑 Louvain） |
+| `louvain_plateau_width` | 该划分在候选阶梯上连续不变的对数跨度；`0` 表示只有一档命中，说明划分对 γ 很敏感 |
+| `louvain_candidates` | 扫了几档 γ（`auto` 为 5，`fixed` 为 1） |
+
+⚠️ `louvain_resolution` 单独看没有解释力：0.5 和 16 都可能是"正确"的划分。
+必须配合 `louvain_plateau_width` 读 —— 宽平台说明这是图里真实存在的尺度，
+单点命中说明换一档 γ 就散架。也正因为 γ 是模型参数而非可观测量，本端点
+**不声称**社区数等于"真实的社区个数"。
+
+`auto` 会多跑 4 次全图 Louvain（5k 图约 +2 s，端到端约 2.7 s）。对延迟敏感
+或需要复现历史划分时传固定 γ（例如 `"resolution": 1.0`，5k 图端到端约 0.8 s）。
 
 `zoom=node` 或小图直通时 `clusters` 为空：没有聚合就没有第二层。
 

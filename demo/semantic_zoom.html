@@ -622,6 +622,20 @@ function renderStats(current, level) {
         : Number(honest.community_modularity).toFixed(3),
     ],
     ["Louvain 层数", pick(honest.louvain_levels, "—")],
+    [
+      "社区分辨率 γ",
+      honest.louvain_resolution === null || honest.louvain_resolution === undefined
+        ? "—（小图直通，未跑 Louvain）"
+        : `${honest.louvain_resolution}（${honest.louvain_resolution_policy === "auto" ? "自动" : "指定"}）`,
+    ],
+    [
+      // γ 单独看没有信息量：0.5 和 16 都可能"对"。平台宽度说明这个划分能撑多宽 ——
+      // 窄平台意味着换一档 γ 就散架，这时侧栏的数字不该被当成结构事实。
+      "γ 平台宽度",
+      honest.louvain_plateau_width === null || honest.louvain_plateau_width === undefined
+        ? "—（未扫描）"
+        : `${honest.louvain_plateau_width} · 候选 ${honest.louvain_candidates} 档`,
+    ],
     ["是否聚合 aggregation_applied", String(pick(current.aggregation_applied, "—（已展开一层）"))],
     [
       "质量门",

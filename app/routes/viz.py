@@ -100,6 +100,15 @@ class LargeGraphParams(BaseModel):
         ),
         examples=["community"],
     )
+    resolution: float | Literal["auto"] = Field(
+        default="auto",
+        description=(
+            "Louvain 分辨率 γ。`auto`（默认）在候选阶梯 0.25 / 0.5 / 1 / 4 / 16 上"
+            "选「同一划分连续出现最久」的那个 γ —— 稳定平台比单点最优更不容易踩到"
+            "分辨率极限。给正数则直接使用该 γ 并跳过扫描（延迟更低）。"
+        ),
+        examples=["auto", 1.0],
+    )
     bundle: float = Field(
         default=0.0,
         ge=0.0,
@@ -473,6 +482,7 @@ def large_graph_endpoint(payload: LargeGraphParams) -> Any:
             max_nodes=payload.max_nodes,
             max_edges=payload.max_edges,
             zoom=payload.zoom,
+            resolution=payload.resolution,
             title=payload.title or default_title,
             iterations=payload.iterations,
             bundle=payload.bundle,
