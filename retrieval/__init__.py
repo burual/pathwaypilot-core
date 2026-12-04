@@ -13,8 +13,10 @@
 from retrieval.fusion import DEFAULT_RRF_K, expand_with_variants, rrf_fuse
 from retrieval.lexicon import (
     ALIASES,
+    FUNCTIONAL_PHRASES,
     ZH_TERMS,
     correct_typos,
+    expand_functional,
     expand_query,
     is_gene_symbol,
     to_english_terms,
@@ -23,8 +25,10 @@ from retrieval.lexicon import (
 __all__ = [
     "ALIASES",
     "DEFAULT_RRF_K",
+    "FUNCTIONAL_PHRASES",
     "ZH_TERMS",
     "correct_typos",
+    "expand_functional",
     "expand_query",
     "expand_with_variants",
     "is_gene_symbol",

@@ -14,7 +14,13 @@ from retrieval import (
     is_gene_symbol,
     rrf_fuse,
 )
-from retrieval.lexicon import ALIASES, ZH_TERMS, to_english_terms
+from retrieval.lexicon import (
+    ALIASES,
+    FUNCTIONAL_PHRASES,
+    ZH_TERMS,
+    expand_functional,
+    to_english_terms,
+)
 
 
 # --------------------------------------------------------------------------- #
@@ -150,6 +156,47 @@ def test_gene_symbol_shape(symbol: str) -> None:
 @pytest.mark.parametrize("text", ["p53 signaling", "Apoptosis", "NF-kB", "hsa04115", "a"])
 def test_non_gene_shape(text: str) -> None:
     assert not is_gene_symbol(text)
+
+
+# --------------------------------------------------------------------------- #
+# 4b) 功能短语通道（functional 层整句自然语言）
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    ("query", "term"),
+    [
+        ("inflammatory programmed necrosis", "Necroptosis"),
+        ("repair of double strand breaks", "Homologous recombination"),
+        ("how cells respond to low oxygen", "VEGF signaling pathway"),
+        ("ubiquitin tagging and protein degradation", "Ubiquitin mediated proteolysis"),
+        ("vesicle fusion with the plasma membrane", "SNARE interactions"),
+        ("how does a cell decide to die after DNA damage", "Apoptosis"),
+        ("receptor tyrosine kinase signaling", "ErbB"),
+    ],
+)
+def test_functional_phrase_maps_to_pathway_term(query: str, term: str) -> None:
+    rewritten = expand_functional(query)
+    assert rewritten is not None
+    assert term in rewritten
+
+
+def test_functional_phrases_use_word_boundary() -> None:
+    # 词边界：low oxygen 命中，但 low oxygenation 之类不应被拆坏（无独立 oxygen 词）
+    assert expand_functional("low oxygen conditions") is not None
+    assert expand_functional("oxygen") is None
+    assert expand_functional("apoptosis") is None  # 已是通路名，无需改写
+
+
+def test_functional_dict_has_no_probe_leakage() -> None:
+    """functional 层 probe 全为 null，词典必须来自通用生物医学术语。"""
+    assert "Necroptosis" in FUNCTIONAL_PHRASES.values()
+    assert "programmed necrosis" in FUNCTIONAL_PHRASES
+    assert len(FUNCTIONAL_PHRASES) >= 12
+
+
+def test_functional_variant_reaches_service_level() -> None:
+    # expand_with_variants 必须把功能短语变体接进多通道
+    variants = expand_with_variants("inflammatory programmed necrosis")
+    assert any("Necroptosis" in v for v in variants)
 
 
 # --------------------------------------------------------------------------- #

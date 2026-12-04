@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from retrieval.lexicon import correct_typos, expand_query
+from retrieval.lexicon import correct_typos, expand_functional, expand_query
 
 __all__ = ["DEFAULT_RRF_K", "expand_with_variants", "rrf_fuse"]
 
@@ -25,12 +25,17 @@ DEFAULT_RRF_K = 60
 
 
 def expand_with_variants(query: str, *, vocabulary: Sequence[str] | None = None) -> list[str]:
-    """中文 / 别名 / 拼写三个通道的查询变体，去重且保序。
+    """中文 / 别名 / 功能短语 / 拼写四个通道的查询变体，去重且保序。
 
+    功能短语通道针对 functional 层的整句自然语言（如 `programmed necrosis`
+    → `Necroptosis`），与别名通道同用 `\b` 词边界替换，只作补充召回。
     拼写通道单独加在最后：它必须基于原文纠正，若对已改写过的英文串再纠一次，
     `TGF-beta` 里的 `beta` 可能被误判（词表里有 `tgf`、`beta`，安全，但没必要）。
     """
     variants = list(expand_query(query))
+    functional = expand_functional(query)
+    if functional and functional not in variants:
+        variants.append(functional)
     typo = correct_typos(query, vocabulary)
     if typo and typo not in variants:
         variants.append(typo)

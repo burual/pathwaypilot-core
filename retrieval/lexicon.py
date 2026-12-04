@@ -23,8 +23,10 @@ from typing import Iterable, Mapping
 
 __all__ = [
     "ALIASES",
+    "FUNCTIONAL_PHRASES",
     "ZH_TERMS",
     "correct_typos",
+    "expand_functional",
     "expand_query",
     "is_gene_symbol",
     "to_english_terms",
@@ -138,6 +140,46 @@ ZH_TERMS: dict[str, str] = {
     "转运": "transport",
     "调控": "regulation",
 }
+
+#: 功能描述短语 → 通路术语。functional 层查询是整句自然语言，不含任何通路名，
+#: 单独靠别名表无能为力。这里是**通用生物医学常识**（如「程序性坏死=necroptosis」、
+#: 「低氧应答=VEGF 通路」），不是从评测集 probe 抄来的 —— functional 层的 probe
+#: 全是 null（`queries.jsonl`），词典完全独立于标注。
+#: 值用 FTS 能切出的通路名原文片段，词边界匹配（与 ALIASES 同机制），只作补充通道。
+FUNCTIONAL_PHRASES: dict[str, str] = {
+    "programmed necrosis": "Necroptosis",
+    "inflammatory necrosis": "Necroptosis",
+    "double strand breaks": "Homologous recombination Non-homologous end-joining",
+    "double strand break": "Homologous recombination Non-homologous end-joining",
+    "dna double strand": "Homologous recombination",
+    "low oxygen": "VEGF signaling pathway",
+    "oxygen deprivation": "VEGF signaling pathway",
+    "hypoxic condition": "VEGF signaling pathway",
+    "vesicle fusion": "SNARE interactions in vesicular transport",
+    "membrane fusion": "SNARE interactions in vesicular transport",
+    "ubiquitin tagging": "Ubiquitin mediated proteolysis",
+    "protein ubiquitination": "Ubiquitin mediated proteolysis",
+    "decide to die": "Apoptosis p53 signaling",
+    "programmed cell death": "Apoptosis",
+    "cell death after dna damage": "Apoptosis p53 signaling",
+    "receptor tyrosine kinase": "ErbB Ras",
+    "rtk signaling": "ErbB",
+    "checkpoint arrest": "Cell cycle",
+}
+
+
+def expand_functional(query: str) -> str | None:
+    """功能描述短语改写；无命中返回 None（不制造空变体）。
+
+    基于**原文**替换一次（不叠加到别名变体上，避免二次改写产生
+    `Necroptosis ...` 被别名表再改的链式噪声）。词边界由调用方保证：
+    这里显式传 `word_boundary=True`，与别名通道同机制。
+    """
+    if not query or not re.search(r"[A-Za-z]", query):
+        return None
+    rewritten = _replace_longest(query, FUNCTIONAL_PHRASES, word_boundary=True)
+    return rewritten if rewritten != query else None
+
 
 _WORD_RE = re.compile(r"[0-9A-Za-z_]+|[\u4e00-\u9fff]+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")

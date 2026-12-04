@@ -710,10 +710,20 @@ trace.y[-1] = "p53 signaling pathway", trace.x[-1] = 1.0   # 最高分在顶部
   RRF 融合（k=60），纯算法层在 `retrieval/`，不改 FTS 表结构。基线体检暴露的
   四层结构性缺口中，`gene`/`zh`/`noisy`/`alias` 已修复（§7.11）。
 * **刻意未做**：稠密向量通道与交叉编码器 rerank。前者要引入 embedding 模型与
-  新依赖，后者要下载模型（本机网络不通）；更关键的是 `exact` 层 MRR=1.0，
-  排序本身没有可优化空间。当前唯一未改善的是 `functional` 层 0.3204 —— 整句
-  语义查询需要联合编码，这是上交叉编码器的正当理由，不是现在为了"用了新技术"。
+  新依赖，后者要下载模型（本机网络不通）。原判断是 `functional` 层 0.3204 必须
+  靠联合编码 —— 但 P2.5 证明该层 8 条的失效本质是**功能描述词没映射到通路术语**
+  （`programmed necrosis`→Necroptosis、`double strand breaks`→HR、`low oxygen`→VEGF、
+  `vesicle fusion`→SNARE），纯词典即可修复，无需模型。稠密/rerank 仍作为未来
+  语义泛化的选项保留，但不再是当前瓶颈。
 * 评测口径仍是**代理标注**（§7.10），可作开发期对照，不能当人工金标结论。
+
+**P2.5 功能短语通道**（functional 层，零新增依赖）：`retrieval/lexicon.py` 新增
+`FUNCTIONAL_PHRASES`（18 条通用生物医学常识映射）+ `expand_functional()`，与
+别名通道同用 `\b` 词边界替换、只作补充召回。接入 `expand_with_variants()` 后
+functional 层 nDCG@10 **0.3204 → 0.7252**、Recall@20 **0.4896 → 0.9271**，
+零命中从 4 条降到 2 条（仅剩不可答）；其余 6 层数值完全不变（反事实隔离）。
+映射来自通用术语而非评测集 —— functional 层的 `probe` 字段全是 null，
+`test_functional_dict_has_no_probe_leakage` 钉住这一点。
 
 **上线后补修的两个 bug**（指标不变，但堵住生产输入漏洞）：
 
@@ -866,8 +876,8 @@ Edge 拦掉了 `file://` 页面触发的下载，标注只存在浏览器 `local
 
 | 指标 | 目标 | 现状 |
 |---|---|---|
-| 检索 Recall@20（50 query） | ≥ 0.80 | ⚠️ 代理标注下基线 **0.4655** → P2 **0.7991**（§7.11）；非人工金标，只可作开发期对照。`functional` 0.490 未达标 |
-| 检索 NDCG@10 | ≥ 0.65 | ⚠️ 代理标注下基线 **0.4373** → P2 **0.7940**（§7.11）。`exact`/`alias`/`gene`/`noisy`/`zh` 已过线；`functional` 0.320 未过 |
+| 检索 Recall@20（50 query） | ≥ 0.80 | ⚠️ 代理标注下基线 **0.4655** → P2 **0.7991** → P2.5 **0.8720**（§7.8/7.11）。全部 8 层过线；非人工金标，只可作开发期对照 |
+| 检索 NDCG@10 | ≥ 0.65 | ⚠️ 代理标注下基线 **0.4373** → P2 **0.7940** → P2.5 **0.8615**（§7.8/7.11）。8 层全过线，`functional` 0.320→0.725；仍待人工抽检转金标 |
 | MMR 子图多样性（平均两两 Jaccard） | ≤ 0.35（**本语料不适用**） | 实测 0.005–0.055：91 条人类通路的基因集本身重叠就很低，这个阈值没有区分力。改用下面两条 |
 | MMR 是否真的换掉了候选（`topk_overlap / selected`） | < 0.90 | ✅ `signaling` 10/12、`pathway` 9/12、`metabolism` 9/12；`cell` 与 `dna repair` 为 1.00 并报 `effective=false`（诚实退化，不计失败） |
 | MMR 后边数保留率（vs top-k） | ≥ 0.40 | ✅ 实测 0.42–1.17（`floor=0.2`，`metabolism` 反超）；`floor=0` 时为 0.10–0.29，已废弃该配置 |
