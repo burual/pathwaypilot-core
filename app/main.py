@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.openapi_models import ApiEnvelope
@@ -208,6 +208,16 @@ curl http://localhost:8000/api/health
     application.include_router(search_router)
     application.include_router(viz_router)
     application.include_router(skills_router)
+
+    # 根路径重定向：没挂 demo 时默认落在 `/docs`（FastAPI 自带的 404 页面
+    # 只返回 {"detail":"Not Found"}，对新用户没有任何指引 —— 看起来像服务没起来）。
+    #
+    # `include_in_schema=False`：它不是 API，而是一个 307、没有响应体，套不进
+    # 统一信封，写进 OpenAPI 只会让 /docs 里多一个"没有返回值的端点"。
+    @application.get("/", include_in_schema=False, summary="入口页（重定向到演示页）")
+    async def _root() -> RedirectResponse:
+        target = "/demo/index.html" if _DEMO_DIR.is_dir() else "/docs"
+        return RedirectResponse(url=target, status_code=307)
 
     # 演示页：同源提供，前端可直接 fetch /api/viz/* 与 /api/skills/*。
     # 目录缺失时静默跳过，避免裁剪部署（只带 app/）时启动失败。

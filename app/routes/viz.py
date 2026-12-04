@@ -77,7 +77,12 @@ class LargeGraphParams(BaseModel):
     edges: list[dict[str, Any]] = Field(
         default_factory=list,
         max_length=_MAX_LARGE_EDGES,
-        description="边数组，每项含 `source` / `target`，可选 `weight`（默认 1）。",
+        description=(
+            "边数组，每项含 `source` / `target`，可选 `weight`（默认 1）。"
+            "`weight` 可省略或为 `null`（按 1 处理），但**必须是有限非负数**："
+            "`inf` / `nan` / 负数 / 非数值字符串一律 `422` —— 它们会让模块度变成 "
+            "nan，最终在响应里序列化成 null。"
+        ),
         examples=[[{"source": "n00001", "target": "n00002", "weight": 3.0}]],
     )
     max_nodes: int = Field(

@@ -129,11 +129,42 @@ DEFAULT_BUNDLE_STRENGTH = 0.45
 RESOLUTION_LADDER: tuple[float, ...] = (0.25, 0.5, 1.0, 4.0, 16.0)
 
 
+def _coerce_weight(raw: Any, index: int) -> float:
+    """把边的 weight 规整成有限非负数，越界就**硬失败**。
+
+    三条规则，各有各的理由：
+
+    * ``None``（JSON 里的 null）当作"没给"→ 1.0。pandas 的 NaN 序列化出来就是
+      null，这条路径在真实调用方非常常见；旧代码在这里 ``float(None)`` 抛
+      TypeError，被兜底成 HTTP 500 —— 一个数据清洗问题不该表现成服务故障。
+    * ``inf`` / ``nan`` → 抛错。它们会让 modularity 变成 nan，最终在 JSON 里
+      序列化成 null：图能画出来，但统计量全是空值，比直接报错难查得多。
+    * 负数 → 抛错。Louvain 的模块度推导以"边权非负"为前提（``Σ_tot`` 与
+      ``k_i`` 都按非负累加），负权会让 Q 的上界和"合并只增 Q"的单调性都失效。
+    """
+    if raw is None:
+        return 1.0
+    try:
+        weight = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"第 {index} 条边的 weight 不是数值：{raw!r}") from exc
+    if not math.isfinite(weight):
+        raise ValueError(f"第 {index} 条边的 weight 必须是有限值，当前为 {raw!r}")
+    if weight < 0:
+        raise ValueError(f"第 {index} 条边的 weight 不能为负：{weight}")
+    return weight
+
+
 def _normalize_edges(edges: Sequence[Any]) -> list[tuple[str, str, float]]:
-    """把 dict / tuple 边统一成 ``(source, target, weight)``，并去重。"""
+    """把 dict / tuple 边统一成 ``(source, target, weight)``，并去重。
+
+    非法 weight 抛 ``ValueError``（路由层映射成 422），而不是让异常穿透成 500。
+    缺 source/target 或自环的边继续**静默跳过** —— 它们是"脏数据里可以安全忽略
+    的边"，而 weight 错了意味着整批数据的语义不明，必须让调用方知道。
+    """
     result: list[tuple[str, str, float]] = []
     seen: set[tuple[str, str]] = set()
-    for edge in edges:
+    for index, edge in enumerate(edges):
         if isinstance(edge, Mapping):
             source = str(edge.get("source", edge.get("src", "")))
             target = str(edge.get("target", edge.get("dst", "")))
@@ -149,7 +180,7 @@ def _normalize_edges(edges: Sequence[Any]) -> list[tuple[str, str, float]]:
         if key in seen:
             continue
         seen.add(key)
-        result.append((source, target, float(raw_weight)))
+        result.append((source, target, _coerce_weight(raw_weight, index)))
     return result
 
 
@@ -849,7 +880,18 @@ def _select_from_graph(
         closest_to_default = min(abs(math.log(gamma)) for gamma in gammas)
         return (width(run), spans_default, -closest_to_default)
 
-    best = max(runs, key=rank)  # max 取首个最大值，顺序由有序 ladder 决定 → 确定性
+    # 候选池：排除「全塌」（只有 1 个社区）与「全散」（每个节点一个社区）的划分。
+    #
+    # 为什么必须排除：`rank` 的主键是平台宽度，而低 γ 一旦塌成 1 个社区，连续几档
+    # 都会命中**同一个**划分 → 拼出一条最宽的平台，把 auto 骗到 Q=0 的解上。
+    # 5k 随机图实测：γ=0.25 / 0.5 都是 1 社区、平台宽 0.693，于是胜出；而 γ=1.0
+    # 明明能分出 10 个社区（Q=0.25），却因为是个"单点平台"（宽度 0）被淘汰。
+    #
+    # 全塌与全散本身不含"结构"这一信息：前者信息量为零（聚合后只剩一个点），
+    # 后者等于没做聚类。两类都不该拿平台宽度去竞争。若所有候选都如此（完全图、
+    # 无边图），退回全部候选 —— 这时确实没有更好的划分可选，如实返回即可。
+    informative = [run for run in runs if 1 < len(run["signature"]) < len(graph.ids)]
+    best = max(informative or runs, key=rank)  # max 取首个最大值，顺序由有序 ladder 决定 → 确定性
     gammas = best["gammas"]
     # 代表 γ 取平台内最靠近 1.0 的采样点：它一定被真实跑过（划分已被验证），
     # 不必再补跑一次；也避免把"平台中点"这种没跑过的值写进 stats 骗人。
@@ -1338,8 +1380,19 @@ def build_large_graph_layers(
         if cache is not None and partition_key is not None:
             cache.put_partition(partition_key, partition)
     communities = partition.communities
+    community_count = len(set(communities.values()))
 
-    if zoom == "community":
+    # 聚合视图的存活条件：至少 2 个社区。只有 1 个时，`_aggregate_normalized`
+    # 会产出一个超节点，而超节点之间的边原本是社区内部边 —— 全部退化成自环被丢弃，
+    # 最终 stats 是 node_count=1 / edge_count=0。用户看到的是空白画布，会以为加载失败。
+    #
+    # 触发条件有两种：
+    #   * auto 在所有候选里都找不到有结构的划分（完全图、纯随机图）；
+    #   * 调用方显式指定了一个过低的 γ（如 0.5），把全图并成一团。
+    # 后者虽然"尊重了参数"，但产出的图没有信息量 —— 宁可回退到节点级抽样并说清楚。
+    effective_zoom = "community" if zoom == "community" and community_count > 1 else "node"
+
+    if effective_zoom == "community":
         visible_nodes, visible_edges, merged = _aggregate_normalized(
             nodes, normalized, communities, max_nodes=max_nodes
         )
@@ -1391,9 +1444,9 @@ def build_large_graph_layers(
     # 只是把同一根线弯一下，没有信息增益 —— 所以那里显式关闭。
     bundle_strength = kwargs.pop("bundle", None)
     if bundle_strength is None:
-        bundle_strength = DEFAULT_BUNDLE_STRENGTH if zoom == "node" else 0.0
+        bundle_strength = DEFAULT_BUNDLE_STRENGTH if effective_zoom == "node" else 0.0
     bundle_groups = None
-    if zoom == "node" and bundle_strength > 0.0:
+    if effective_zoom == "node" and bundle_strength > 0.0:
         # 复用刚算出来的社区：锚点落在社区质心上，跨社区的长边才会成束。
         bundle_groups = {
             str(node.get("id", "")) if isinstance(node, Mapping) else str(node): communities[
@@ -1426,19 +1479,29 @@ def build_large_graph_layers(
             "louvain_resolution_policy": partition.policy,
             "louvain_plateau_width": partition.plateau_width,
             "louvain_candidates": partition.candidates,
-            "aggregation_applied": zoom == "community",
+            "aggregation_applied": effective_zoom == "community",
             "merged_communities": merged,
             "dropped_edges": dropped + (n_edge_total - len(visible_edges)),
-            "zoom_level": zoom,
+            "zoom_level": effective_zoom,
             "cache_status": _cache_status(cache, partition_hit=partition_hit),
         }
     )
-    if zoom == "community":
+    if effective_zoom == "community":
         spec.warnings.insert(
             0,
             f"已把 {n_total} 个节点聚合成 {len(visible_nodes)} 个社区视图"
             f"（原始 {n_edge_total} 条边，显示 {len(kept_edges)} 条）；"
             "这是聚合后的概览，不是全部节点。放大到 node 级别可看个体。",
+        )
+    elif zoom == "community":
+        # 走到这里说明调用方要的是社区视图，但划分把整张图并成了 1 个社区 ——
+        # 聚合后只会剩一个点。如实说明"没有社区结构"这一事实，以及替它做了什么。
+        spec.warnings.insert(
+            0,
+            f"没有检测到社区结构：γ={partition.resolution} 把 {n_total} 个节点并成了 "
+            f"1 个社区（Q={spec.stats.get('community_modularity', 0):.3f}），"
+            f"聚合后只剩一个点，没有信息量。已改为节点级视图，按相关性显示 "
+            f"{len(visible_nodes)} 个节点；如需强制按该划分显示，请调高分辨率或改用 node 视图。",
         )
     else:
         spec.warnings.insert(
@@ -1446,7 +1509,7 @@ def build_large_graph_layers(
             f"节点数 {n_total} 超过视觉容量 {max_nodes}，当前为节点级视图；"
             f"仅显示 {len(kept_edges)}/{n_edge_total} 条最强边（LOD）。",
         )
-    clusters = _cluster_index(spec, nodes, communities, max_nodes=max_nodes, zoom=zoom)
+    clusters = _cluster_index(spec, nodes, communities, max_nodes=max_nodes, zoom=effective_zoom)
     if cache is not None and result_key is not None:
         # 存的是"首次计算"的完整状态；命中时再由调用方把 cache_status 改成 hit。
         cache.put_result(result_key, (spec, clusters))

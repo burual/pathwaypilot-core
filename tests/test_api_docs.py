@@ -97,8 +97,18 @@ def test_every_operation_documents_required_fields(spec: dict[str, Any], field: 
 #   因此这里断言在**路由对象**上，并把兜底值显式排除掉。
 # --------------------------------------------------------------------------- #
 def _app_level_routes() -> list[APIRoute]:
-    """直接挂在 app 上的 APIRoute（`/api/health` 是在 create_app 里定义的）。"""
-    return [r for r in create_app().routes if isinstance(r, APIRoute)]
+    """直接挂在 app 上的 APIRoute（`/api/health` 是在 create_app 里定义的）。
+
+    跳过 ``include_in_schema=False`` 的路由：它们**刻意不进 OpenAPI**，
+    对它们要求 summary / description / 响应示例没有意义。目前唯一一条是根路径
+    ``/`` —— 一个 307 重定向，没有响应体，既不该出现在文档里，也给不出信封示例。
+    这个过滤是双向安全的：路由被隐藏时两边（routes 与 spec）同时少掉它。
+    """
+    return [
+        r
+        for r in create_app().routes
+        if isinstance(r, APIRoute) and getattr(r, "include_in_schema", True)
+    ]
 
 
 def _all_api_routes() -> list[APIRoute]:
