@@ -935,7 +935,7 @@ POST /api/viz/large-graph
               "stats": { "n_total": 5000, "n_shown": 40, "cluster_count": 40,
                          "community_modularity": 0.9713, "louvain_levels": 3,
                          "louvain_resolution": 1.0, "louvain_resolution_policy": "auto",
-                         "louvain_plateau_width": 3.466, "louvain_candidates": 5,
+                         "louvain_plateau_width": 4.159, "louvain_candidates": 5,
                          "aggregation_applied": true, "zoom_level": "community" } },
     "clusters": [
       { "id": "cluster_0", "community": 0, "label": "社区 0（125 节点）",

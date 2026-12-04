@@ -395,7 +395,7 @@ _EX_LARGE_GRAPH: dict[str, Any] = {
                 "louvain_levels": 3,
                 "louvain_resolution": 1.0,
                 "louvain_resolution_policy": "auto",
-                "louvain_plateau_width": 3.466,
+                "louvain_plateau_width": 4.159,
                 "louvain_candidates": 5,
                 "aggregation_applied": True,
                 "zoom_level": "community",
