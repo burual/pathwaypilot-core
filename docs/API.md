@@ -38,6 +38,12 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --reload
 
 启动后打开 <http://localhost:8000/docs> 可交互试用全部端点。
 
+⚠️ **启动要等 2–3 秒**：这段时间几乎全是框架导入（`import app.main` 约 1.7 s，
+`create_app()` 只要 1–2 ms），端口在此之前**没有 listen**。这时刷新浏览器只会得到
+`ERR_CONNECTION_REFUSED`，看起来像服务挂了。等终端打出 `Application startup complete`
+再访问；用 `--reload` 时每次热重载同样要付这笔钱。分解与复跑方式见
+`docs/RETRIEVAL_VIZ_JOINT_OPTIMIZATION.md` §7.20（`python -m eval.bench_cold_start`）。
+
 ### 1.2 冒烟验证
 
 ```bash
