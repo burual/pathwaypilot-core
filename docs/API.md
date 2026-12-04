@@ -931,14 +931,15 @@ POST /api/viz/large-graph
   "success": true,
   "data": {
     "spec": { "chart_type": "network", "data": { "nodes": [], "edges": [], "traces": [] },
-              "stats": { "n_total": 5000, "n_shown": 95, "cluster_count": 95,
+              "stats": { "n_total": 5000, "n_shown": 40, "cluster_count": 40,
+                         "community_modularity": 0.9713, "louvain_levels": 3,
                          "aggregation_applied": true, "zoom_level": "community" } },
     "clusters": [
-      { "id": "cluster_0", "community": 0, "label": "社区 0（62 节点）",
-        "member_count": 62, "member_ids": ["n00000", "..."], "x": 462.1, "y": 215.3 }
+      { "id": "cluster_0", "community": 0, "label": "社区 0（125 节点）",
+        "member_count": 125, "member_ids": ["n00000", "..."], "x": 462.1, "y": 215.3 }
     ]
   },
-  "meta": { "n_total": 5000, "n_shown": 95, "cluster_count": 95, "expandable": 95 }
+  "meta": { "n_total": 5000, "n_shown": 40, "cluster_count": 40, "expandable": 40 }
 }
 ```
 
@@ -947,6 +948,11 @@ POST /api/viz/large-graph
 | `id` | 与 `spec.data.nodes` 里的超节点 id 同源，hover 到的点可直接反查 |
 | `member_ids` | 前端已持有全量图，自行筛子图；不重复回传 5 000 个节点副本 |
 | `x` / `y` | 超节点在父图坐标系里的像素位置 —— 展开动画的起点，没有它只能瞬移 |
+
+`stats.community_modularity` 是本次划分的加权模块度 Q（0–1），
+`stats.louvain_levels` 是实际跑了几层聚合。两个字段都是**判断聚合值不值得信**
+的依据：Q 接近 0 说明社区结构很弱，这张聚合图不比随机分块更有信息（详见
+§7.16）。
 
 `zoom=node` 或小图直通时 `clusters` 为空：没有聚合就没有第二层。
 

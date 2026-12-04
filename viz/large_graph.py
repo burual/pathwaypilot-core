@@ -23,8 +23,20 @@ aggregation_applied``，并在 ``warnings`` 里明说"看到的是聚合视图"�
 
 ## 零依赖
 
-Louvain 自实现（约 150 行），不引入 networkx/igraph/community。遍历顺序全部
-显式排序 + 固定种子，保证同一输入两次得到同一划分（P1.4 的可复现要求）。
+Louvain 自实现（约 200 行），不引入 networkx/igraph/community。遍历顺序全部
+显式排序，保证同一输入两次得到同一划分（P1.4 的可复现要求）。
+
+## 多层聚合为什么要小心
+
+多层 Louvain 的第二层是在"每个社区压成一个超节点"的图上再跑一次局部移动。
+这里有一个**必须保留自环**的硬约束：社区内部的边聚合成超节点后不再有端点，
+只能记成自环（权重 = 内部边权和，每条边计一次），而超节点的度必须等于成员
+度之和，也就是 `外部度 + 2 × 自环权重`。
+
+丢掉自环会同时弄坏两件事：`2m` 从"全图边权"缩成"跨社区边权"，模块度公式里
+`γ·Σ_tot·k_i/(2m)` 这个惩罚项随分母一起塌缩，于是两个由单条桥边相连的稠密
+社区会得到正的合并增益 —— 实测 4 个块（各 12 节点、内部密度 0.5）+ 3 条桥边
+会被合成 1 团。保留自环后同样的图稳定得到 4 个社区。
 """
 
 from __future__ import annotations
@@ -44,14 +56,18 @@ __all__ = [
     "build_large_graph_layers",
     "build_large_graph_spec",
     "detect_communities",
+    "modularity",
 ]
 
 #: 视觉容量上限（与 §4.3 的"下采样上限 5000 点"配合，这里是可读上限）
 DEFAULT_MAX_NODES = 150
 #: 每条边平均保留数（沿用 retrieval_graph 的 3K 约定）
 DEFAULT_MAX_EDGES = 450
-#: Louvain 局部移动的最大轮数（收敛保护）
+#: Louvain 层内局部移动的最大轮数（收敛保护）
 _MAX_PASSES = 30
+#: Louvain 最大层数（每层都是一次"社区→超节点"的收缩；8 层足够任何现实图，
+#: 真实数据通常 2–3 层就收敛，上限只为防病态图把请求拖死）
+_MAX_LEVELS = 8
 #: 残差社区标记（超出 max_nodes 时把小社区并入此组）
 _OTHER_COMMUNITY = -1
 #: 节点级视图的默认捆绑强度（§7.14：0.45 时同社区对连线中点离散度下降约一半，
@@ -102,10 +118,19 @@ def _modularity_gain(
     )
 
 
-def _build_adjacency(
-    node_ids: Sequence[str], edges: Sequence[tuple[str, str, float]]
-) -> tuple[dict[str, dict[str, float]], dict[str, float]]:
-    """邻接表 + 加权度。邻接按 id 排序插入，保证遍历确定。"""
+def _build_graph(
+    node_ids: Sequence[str],
+    edges: Sequence[tuple[str, str, float]],
+    self_loops: Mapping[str, float] | None = None,
+) -> tuple[dict[str, dict[str, float]], dict[str, float], dict[str, float]]:
+    """邻接表 + 自环 + 加权度，返回 ``(adjacency, self_loops, degree)``。
+
+    * ``adjacency`` 只放**跨节点**边，对称，邻居按键排序（确定性）；
+    * ``self_loops`` 是聚合层留下的社区内部边权（每条边只计一次）；
+    * ``degree`` 是按"成员度之和"算的度：``外部度 + 2 × 自环权重``。自环在
+      无向图里对度的贡献是 2 倍，这是多层聚合能被正确归一化的关键 —— 见模块
+      docstring。
+    """
     adjacency: dict[str, dict[str, float]] = {node_id: {} for node_id in node_ids}
     degree: dict[str, float] = dict.fromkeys(node_ids, 0.0)
     for source, target, weight in edges:
@@ -115,38 +140,146 @@ def _build_adjacency(
         adjacency[target][source] = adjacency[target].get(source, 0.0) + weight
         degree[source] += weight
         degree[target] += weight
+    loops = {node_id: float(weight) for node_id, weight in (self_loops or {}).items()}
+    for node_id, weight in loops.items():
+        if node_id in degree:
+            degree[node_id] += 2.0 * weight
     for neighbors in adjacency.values():
         ordered = dict(sorted(neighbors.items()))
         neighbors.clear()
         neighbors.update(ordered)
-    return adjacency, degree
+    return adjacency, loops, degree
 
 
-def detect_communities(
+def _local_moving(
+    node_ids: Sequence[str],
+    adjacency: Mapping[str, Mapping[str, float]],
+    self_loops: Mapping[str, float],
+    degree: Mapping[str, float],
+    resolution: float,
+) -> dict[str, int]:
+    """单层局部移动：反复把节点搬到增益最大的邻居社区，直到无人移动。
+
+    `node_ids` 必须已排序（遍历顺序决定平局结果，P1.4 要求可复现）。
+    """
+    total_weight = sum(degree.values())
+    community_of = {node_id: index for index, node_id in enumerate(node_ids)}
+    if total_weight <= 0:
+        return community_of
+
+    # total_weight = Σ degree = 2 × 边权和（自环按 2 倍计入度），
+    # 模块度公式里的 m 是边权和，故 2m = total_weight，不能再乘 2。
+    two_m = total_weight
+    for _pass in range(_MAX_PASSES):
+        community_degree: dict[int, float] = defaultdict(float)
+        for node_id, community in community_of.items():
+            community_degree[community] += degree[node_id]
+
+        moved = False
+        for node_id in node_ids:
+            current = community_of[node_id]
+            degree_i = degree[node_id]
+            # 先把本节点从当前社区账上移出，避免自影响
+            community_degree[current] -= degree_i
+
+            links_to: dict[int, float] = defaultdict(float)
+            for neighbor, weight in adjacency[node_id].items():
+                links_to[community_of[neighbor]] += weight
+
+            # 标准 Louvain 模块度增益（Newman 2006）：
+            #   ΔQ = k_in - γ · (Σ_tot · k_i) / (2m)
+            # 其中 k_in 是节点到目标社区的边权和，Σ_tot 是目标社区总度
+            # （节点已从原社区移出），2m = Σ degree = 总边权之和。
+            # 已用双三角图验证：正确移动判据与真实模块度变化同号；
+            # 分母写成 (2m)² 会让符号反转，导致错误合并（实测踩过）。
+            # 基准是"移回原社区"的增益 —— 它连回原社区的边仍是真实收益，
+            # 不能当作 0；否则节点被任意略正的邻居吸走，注入的 4 个社区
+            # 会被打散成 28 个碎片。
+            #
+            # 自环项 self_loop_i 对每个候选社区都是同一个常数（内部权始终
+            # 留在"当前社区内部"），加进所有候选不改变 argmax，但让增益与
+            # 真实 ΔQ 同量纲，便于核对手算结果。
+            self_loop_i = self_loops.get(node_id, 0.0)
+            best_community = current
+            best_gain = self_loop_i + _modularity_gain(
+                current, links_to, community_degree, degree_i, two_m, resolution
+            )
+            for candidate in sorted(links_to):
+                if candidate == current:
+                    continue
+                gain = self_loop_i + _modularity_gain(
+                    candidate, links_to, community_degree, degree_i, two_m, resolution
+                )
+                # 严格大于才移动：平局保持原社区 → 可复现
+                if gain > best_gain + 1e-12:
+                    best_community, best_gain = candidate, gain
+
+            community_degree[best_community] += degree_i
+            if best_community != current:
+                community_of[node_id] = best_community
+                moved = True
+        if not moved:
+            break
+    return community_of
+
+
+def _aggregate_level(
+    node_ids: Sequence[str],
+    adjacency: Mapping[str, Mapping[str, float]],
+    self_loops: Mapping[str, float],
+    community_of: Mapping[str, int],
+) -> tuple[list[tuple[str, str, float]], dict[str, float]]:
+    """把当前层社区压成超节点，返回 ``(跨社区边, 社区自环)``。
+
+    自环 = 社区内部边权和（每条无向边只计一次）**加上成员原有的自环**。
+    两项都不能漏：
+
+    * 漏掉本轮内部边 → 下一层看不见"这些节点本来就连在一起"；
+    * 漏掉成员自环 → 上一层的全部内部权重凭空消失，`2m` 每层都在缩水。
+      实测 5k 图在第二层就把 `2m` 从 59 272 掉到 3 316，于是 40 个社区被
+      继续合并到 13 个。
+
+    两者合起来才让 `2m` 逐层守恒（= 2 × 全图边权和），这也是模块度公式
+    惩罚项不塌缩的前提。
+    """
+    self_weights: dict[str, float] = defaultdict(float)
+    cross_weights: dict[tuple[int, int], float] = defaultdict(float)
+    for node_id in node_ids:
+        community = community_of[node_id]
+        # 先把成员自环搬进新社区：它是"上一层的内部边"，现在成了这一层的内部边
+        inherited = self_loops.get(node_id, 0.0)
+        if inherited:
+            self_weights[f"c{community:06d}"] += inherited
+        for neighbor, weight in adjacency[node_id].items():
+            # 邻接是对称的，只处理 id 较大的一端 → 每条无向边恰好算一次
+            if neighbor <= node_id:
+                continue
+            other = community_of[neighbor]
+            if other == community:
+                self_weights[f"c{community:06d}"] += weight
+            else:
+                key = (community, other) if community < other else (other, community)
+                cross_weights[key] += weight
+
+    edges = [
+        (f"c{left:06d}", f"c{right:06d}", weight)
+        for (left, right), weight in sorted(cross_weights.items())
+    ]
+    return edges, dict(self_weights)
+
+
+def _louvain(
     nodes: Sequence[Any],
     edges: Sequence[Any],
     *,
-    resolution: float = 1.0,
-    seed: int = 0,
-) -> dict[str, int]:
-    """Louvain 社区检测，返回 ``节点 id → 社区编号`` 的确定性映射。
-
-    标准两阶段：
-
-    1. **局部移动**：按 id 排序遍历节点，试把它并入邻居所在社区，取模块度增益
-       最大的那个；没有正增益就留在原社区。重复到没有节点移动。
-    2. **聚合**：每个社区压成一个超节点，跨社区边合并为超边（权重求和），
-       回到阶段 1 再跑一遍。
-
-    增益用加权模块度的一阶形式：``k_in - γ · (sum_tot / 2m) · k_i``，其中
-    ``k_in`` 是节点到目标社区的边权和，``sum_tot`` 是目标社区的总度，`m` 是
-    全图边权和。分辨率 γ 越大社区越细。
-
-    Ω(n + E) 每轮，通常 2–5 轮收敛；30 轮上限防病态图。
-    """
+    resolution: float,
+    max_levels: int,
+) -> tuple[dict[str, int], int]:
+    """多层 Louvain 主体，返回 ``(节点 id → 社区编号, 实际层数)``。"""
     if resolution <= 0:
         raise ValueError(f"resolution 必须 > 0，当前为 {resolution}")
-    del seed  # 确定性优先：不引入随机种子，固定按 id 顺序遍历
+    if max_levels < 1:
+        raise ValueError(f"max_levels 必须 ≥ 1，当前为 {max_levels}")
 
     # 节点 id：dict 用 id，其他用字符串化
     node_ids: list[str] = []
@@ -157,109 +290,126 @@ def detect_communities(
             seen_ids.add(node_id)
             node_ids.append(node_id)
     if not node_ids:
-        return {}
+        return {}, 0
     node_ids.sort()  # 固定排序：划分不受输入顺序影响（P1.4）
-    current_edges = _normalize_edges(edges)
 
-    # membership: 原始节点 id → 当前层的（超）节点 id。上一层聚合后更新。
+    # membership: 原始节点 id → 当前层的（超）节点 id。每层聚合后更新。
     membership = {node_id: node_id for node_id in node_ids}
+    adjacency, self_loops, degree = _build_graph(node_ids, _normalize_edges(edges))
+
     final_community_of: dict[str, int] = {}
-
-    for _level in range(_MAX_PASSES):
-        current_nodes = sorted(set(membership.values()))
-        adjacency, degree = _build_adjacency(current_nodes, current_edges)
-        total_weight = sum(degree.values())
-
-        # 每层都从"每个当前节点自成一社区"开始（标准 Louvain）
-        community_of = {node_id: index for index, node_id in enumerate(current_nodes)}
-
-        if total_weight > 0:
-            # total_weight = Σ degree = 2 × 边权和（每条边在两端各计一次），
-            # 模块度公式里的 m 是边权和，故 2m = total_weight，不能再乘 2。
-            two_m = total_weight
-            for _pass in range(_MAX_PASSES):
-                community_degree: dict[int, float] = defaultdict(float)
-                for node_id, community in community_of.items():
-                    community_degree[community] += degree[node_id]
-
-                moved = False
-                for node_id in current_nodes:  # 已排序 → 确定性
-                    current = community_of[node_id]
-                    degree_i = degree[node_id]
-                    # 先把本节点从当前社区账上移出，避免自影响
-                    community_degree[current] -= degree_i
-
-                    links_to: dict[int, float] = defaultdict(float)
-                    for neighbor, weight in adjacency[node_id].items():
-                        links_to[community_of[neighbor]] += weight
-
-                    # 标准 Louvain 模块度增益（Newman 2006）：
-                    #   ΔQ = k_in - γ · (Σ_tot · k_i) / (2m)
-                    # 其中 k_in 是节点到目标社区的边权和，Σ_tot 是目标社区总度
-                    # （节点已从原社区移出），2m = Σ degree = 总边权之和。
-                    # 已用双三角图验证：正确移动判据与真实模块度变化同号；
-                    # 分母写成 (2m)² 会让符号反转，导致错误合并（实测踩过）。
-                    # 基准是"移回原社区"的增益 —— 它连回原社区的边仍是真实收益，
-                    # 不能当作 0；否则节点被任意略正的邻居吸走，注入的 4 个社区
-                    # 会被打散成 28 个碎片。
-                    best_community = current
-                    best_gain = _modularity_gain(
-                        current, links_to, community_degree, degree_i, two_m, resolution
-                    )
-                    for candidate in sorted(links_to):
-                        if candidate == current:
-                            continue
-                        gain = _modularity_gain(
-                            candidate, links_to, community_degree, degree_i, two_m, resolution
-                        )
-                        # 严格大于才移动：平局保持原社区 → 可复现
-                        if gain > best_gain + 1e-12:
-                            best_community, best_gain = candidate, gain
-
-                    community_degree[best_community] += degree_i
-                    if best_community != current:
-                        community_of[node_id] = best_community
-                        moved = True
-                if not moved:
-                    break
+    levels = 0
+    for level in range(max_levels):
+        current_nodes = sorted(adjacency)
+        community_of = _local_moving(current_nodes, adjacency, self_loops, degree, resolution)
+        levels = level + 1
 
         # 当前层的划分展开到原始节点
         final_community_of = {
             original: community_of[super_node] for original, super_node in membership.items()
         }
         community_count = len(set(community_of.values()))
+        # 每节点一社区（无可聚合）或已合成一团 → 收敛
         if community_count == len(current_nodes) or community_count <= 1:
-            break  # 每节点一社区（无可聚合）或已合成一团
+            break
+        if level + 1 >= max_levels:
+            break
 
-        # ⚠️ 不做跨层聚合：在压缩后的小超图上（k 个社区、少量桥边），模块度
-        # 增益公式会因总度太小而错误地继续合并 —— 实测 4 个注入社区 + 3 条
-        # 桥边会被合成 1 团。第一阶段的局部移动在原始图上已足够检出社区，
-        # 用聚合层只会引入这个假合并。保留聚合代码供resolve>1的细分场景，
-        # 但默认只跑一层。
-        break
-
-        # 聚合：社区 → 新超节点 id；跨社区边按社区合并权重
-        memberships_next = {
+        # 聚合：社区 → 新超节点 id（内部边 + 继承自环 → 自环，跨社区边求和）
+        cross_edges, self_loops = _aggregate_level(
+            current_nodes, adjacency, self_loops, community_of
+        )
+        membership = {
             original: f"c{community_of[super_node]:06d}"
             for original, super_node in membership.items()
         }
-        weights: dict[tuple[str, str], float] = defaultdict(float)
-        for source, target, weight in current_edges:
-            left, right = community_of.get(source), community_of.get(target)
-            if left is None or right is None or left == right:
-                continue
-            pair = (left, right) if left <= right else (right, left)
-            weights[pair] += weight
-        current_edges = [
-            (f"c{left:06d}", f"c{right:06d}", weight)
-            for (left, right), weight in sorted(weights.items())
-        ]
-        membership = memberships_next
+        adjacency, self_loops, degree = _build_graph(
+            sorted(set(membership.values())), cross_edges, self_loops
+        )
 
     # 重新编号为连续整数 0..k-1（按社区 id 排序 → 确定性）
     unique = sorted(set(final_community_of.values()))
     renumber = {community: index for index, community in enumerate(unique)}
-    return {original: renumber[community] for original, community in final_community_of.items()}
+    return {
+        original: renumber[community] for original, community in final_community_of.items()
+    }, levels
+
+
+def detect_communities(
+    nodes: Sequence[Any],
+    edges: Sequence[Any],
+    *,
+    resolution: float = 1.0,
+    max_levels: int = _MAX_LEVELS,
+) -> dict[str, int]:
+    """多层 Louvain 社区检测，返回 ``节点 id → 社区编号`` 的确定性映射。
+
+    标准两阶段循环，层数由模块度自行决定：
+
+    1. **局部移动**：按 id 排序遍历节点，试把它并入邻居所在社区，取模块度增益
+       最大的那个；没有正增益就留在原社区。重复到没有节点移动。
+    2. **聚合**：每个社区压成一个超节点，跨社区边合并为超边（权重求和），
+       **社区内部边压成自环**（权重求和），回到阶段 1 再跑一遍。
+
+    增益用加权模块度的一阶形式：``k_in - γ · (sum_tot / 2m) · k_i``，其中
+    ``k_in`` 是节点到目标社区的边权和，``sum_tot`` 是目标社区的总度，`m` 是
+    全图边权和。分辨率 γ 越大社区越细。
+
+    第 2 步的自环不是可选项：没有它，第二层的 `2m` 只剩跨社区边权和，惩罚项
+    塌缩，`γ·Σ_tot·k_i/(2m)` 会小于 `k_in`，桥边相连的稠密社区被错误合并。
+
+    Ω(n + E) 每轮，层内通常 2–5 轮收敛；层数上限 `max_levels` 防病态图。
+    """
+    communities, _levels = _louvain(nodes, edges, resolution=resolution, max_levels=max_levels)
+    return communities
+
+
+def modularity(
+    nodes: Sequence[Any],
+    edges: Sequence[Any],
+    communities: Mapping[str, int],
+    *,
+    resolution: float = 1.0,
+) -> float:
+    """给定划分的加权模块度 ``Q = Σ_c [ e_c/m − γ(a_c/2m)² ]``。
+
+    ``e_c`` 是社区内部边权和（每条边计一次），``a_c`` 是社区成员度之和，
+    ``m`` 是全图边权和。用「多层结果 vs 单层结果」比较时，Q 不能下降 —— 这
+    正是多层聚合"没有为了合并而合并"的判据。
+
+    只统计划分**覆盖到**的节点：`detect_communities` 一定覆盖全部合法 id，
+    所以正常路径下不会有节点被漏掉；这里不 raise 是为了让"节点缺 id"这种
+    上游脏数据不至于把整个聚合端点打成 500（Q 会变成部分图的 Q，调用方从
+    `n_total` 与 `cluster_count` 能看出差异）。
+    """
+    if resolution <= 0:
+        raise ValueError(f"resolution 必须 > 0，当前为 {resolution}")
+
+    node_ids = sorted(
+        {str(node.get("id", "")) if isinstance(node, Mapping) else str(node) for node in nodes}
+        - {""}
+    )
+    assigned = [node_id for node_id in node_ids if node_id in communities]
+    if not assigned:
+        return 0.0
+    adjacency, _self_loops, degree = _build_graph(node_ids, _normalize_edges(edges))
+    two_m = sum(degree.values())
+    if two_m <= 0:
+        return 0.0
+
+    internal: dict[int, float] = defaultdict(float)
+    community_degree: dict[int, float] = defaultdict(float)
+    for node_id in assigned:
+        community = communities[node_id]
+        community_degree[community] += degree[node_id]
+        for neighbor, weight in adjacency[node_id].items():
+            if neighbor > node_id and communities.get(neighbor) == community:
+                internal[community] += weight
+
+    return sum(
+        2.0 * internal[c] / two_m - resolution * (deg / two_m) ** 2
+        for c, deg in community_degree.items()
+    )
 
 
 def _group_members(
@@ -449,7 +599,9 @@ def build_large_graph_layers(
         )
         return spec, []
 
-    communities = detect_communities(nodes, normalized)
+    communities, louvain_levels = _louvain(
+        nodes, normalized, resolution=1.0, max_levels=_MAX_LEVELS
+    )
     if zoom == "community":
         visible_nodes, visible_edges, merged = aggregate(
             nodes, normalized, communities, max_nodes=max_nodes
@@ -527,6 +679,10 @@ def build_large_graph_layers(
             "n_edge_total": n_edge_total,
             "n_edge_shown": len(kept_edges),
             "cluster_count": len(set(communities.values())),
+            # 社区划分质量：多层聚合的"没白干"证据。Q 越低社区越可疑，
+            # 前端可以据此提示"当前划分结构很弱，聚合视图参考价值有限"。
+            "community_modularity": round(modularity(nodes, normalized, communities), 4),
+            "louvain_levels": louvain_levels,
             "aggregation_applied": zoom == "community",
             "merged_communities": merged,
             "dropped_edges": dropped + (n_edge_total - len(visible_edges)),

@@ -355,7 +355,7 @@ _EX_LARGE_GRAPH: dict[str, Any] = {
                 "nodes": [
                     {
                         "id": "cluster_0",
-                        "label": "社区 0（62 节点）",
+                        "label": "社区 0（125 节点）",
                         "kind": "cluster",
                         "x": 462.1,
                         "y": 215.3,
@@ -387,15 +387,17 @@ _EX_LARGE_GRAPH: dict[str, Any] = {
             },
             "stats": {
                 "n_total": 5000,
-                "n_shown": 95,
+                "n_shown": 40,
                 "n_edge_total": 29636,
                 "n_edge_shown": 450,
-                "cluster_count": 95,
+                "cluster_count": 40,
+                "community_modularity": 0.9713,
+                "louvain_levels": 3,
                 "aggregation_applied": True,
                 "zoom_level": "community",
             },
             "warnings": [
-                "已把 5000 个节点聚合成 95 个社区视图（原始 29636 条边，显示 450 条）；"
+                "已把 5000 个节点聚合成 40 个社区视图（原始 29636 条边，显示 450 条）；"
                 "这是聚合后的概览，不是全部节点。放大到 node 级别可看个体。"
             ],
         },
@@ -403,15 +405,15 @@ _EX_LARGE_GRAPH: dict[str, Any] = {
             {
                 "id": "cluster_0",
                 "community": 0,
-                "label": "社区 0（62 节点）",
-                "member_count": 62,
+                "label": "社区 0（125 节点）",
+                "member_count": 125,
                 "member_ids": ["n00000", "n00001"],
                 "x": 462.1,
                 "y": 215.3,
             }
         ],
     },
-    "meta": {"n_total": 5000, "n_shown": 95, "cluster_count": 95, "expandable": 95},
+    "meta": {"n_total": 5000, "n_shown": 40, "cluster_count": 40, "expandable": 40},
     "error": None,
 }
 
@@ -421,7 +423,8 @@ OK_LARGE_GRAPH: dict[int | str, dict[str, Any]] = {
         "description": (
             "渲染成功，data.spec 为社区视图 VizSpec，data.clusters 为可展开簇索引"
             "（id / member_ids / x / y）；spec.stats 含 n_total / n_shown / "
-            "cluster_count / aggregation_applied / zoom_level 五个诚实性字段"
+            "cluster_count / aggregation_applied / zoom_level 五个诚实性字段，"
+            "并附 community_modularity（划分 Q）与 louvain_levels（实际层数）"
         ),
         "content": {"application/json": {"example": _EX_LARGE_GRAPH}},
     }

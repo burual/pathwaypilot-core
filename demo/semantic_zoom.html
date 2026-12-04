@@ -339,18 +339,29 @@ function nodeTraces(nodesById, nodes, { clusterMode, clustersById }) {
     });
   }
   const labelled = nodes.filter((node) => node.label_shown);
-  // 社区层不挂文字标签：95 个超节点里必然有十几个挤在同一片区域，「社区 12」
+  // 社区层不挂文字标签：超节点里必然有十几个挤在同一片区域，「社区 12」
   // 这种编号标签既放不下也读不出信息（编号本身没有语义），hover 里已经写明了
   // 成员数与平均相关性。文字标签只在展开后的节点级视图出现 —— 那里是真实通路名。
   if (labelled.length && !clusterMode) {
+    // 展开层也要防压盖：多层的社区可能有一百多个成员，服务端按分数给的 top-N
+    // 标签会叠成一片。服务端的 `label_shown` 只保证"点距 ≥ 34 单位"，但标签
+    // 文字本身宽约 50–60 单位，点距够了两段文字仍会横向咬住。按分数降序贪心
+    // 放到 58 单位，实测 125 节点的簇保留 18/25 个标签，读得清比标得全重要。
+    const placed = [];
+    for (const node of [...labelled].sort(
+      (left, right) => Number(right.score ?? 0) - Number(left.score ?? 0)
+    )) {
+      if (placed.some((other) => Math.hypot(other.x - node.x, other.y - node.y) < 58)) continue;
+      placed.push(node);
+    }
     traces.push({
       type: "scatter",
       mode: "text",
       name: "labels",
-      x: labelled.map((node) => node.x),
-      y: labelled.map((node) => node.y + 9),
-      text: labelled.map((node) => node.label),
-      customdata: labelled.map((node) => node.id),
+      x: placed.map((node) => node.x),
+      y: placed.map((node) => node.y + 9),
+      text: placed.map((node) => node.label),
+      customdata: placed.map((node) => node.id),
       textfont: { size: 10, color: "#3D4452" },
       hoverinfo: "skip",
       showlegend: false,
@@ -604,6 +615,13 @@ function renderStats(current, level) {
     ["全图边 n_edge_total", fmt(pick(honest.n_edge_total, current.n_edge_total))],
     ["当前画出边", fmt(pick(level === "community" ? current.n_edge_shown : current.edge_count, 0))],
     ["检出社区 cluster_count", fmt(pick(honest.cluster_count, current.cluster_count))],
+    [
+      "社区划分模块度 Q",
+      honest.community_modularity === null || honest.community_modularity === undefined
+        ? "—"
+        : Number(honest.community_modularity).toFixed(3),
+    ],
+    ["Louvain 层数", pick(honest.louvain_levels, "—")],
     ["是否聚合 aggregation_applied", String(pick(current.aggregation_applied, "—（已展开一层）"))],
     [
       "质量门",

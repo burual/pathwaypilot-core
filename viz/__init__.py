@@ -80,6 +80,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "DEFAULT_MAX_NODES": "viz.large_graph",
     "DEFAULT_MAX_EDGES": "viz.large_graph",
     "detect_communities": "viz.large_graph",
+    "modularity": "viz.large_graph",
     "aggregate": "viz.large_graph",
     "apply_lod": "viz.large_graph",
     "build_large_graph_layers": "viz.large_graph",
@@ -113,6 +114,7 @@ __all__ = [
     "detect_communities",
     "get_config",
     "hub_groups",
+    "modularity",
     "new_axes",
     "plot_correlation_heatmap",
     "plot_embedding",
@@ -171,6 +173,7 @@ if TYPE_CHECKING:  # 仅供静态分析/IDE 补全；运行时不执行
         build_large_graph_layers,
         build_large_graph_spec,
         detect_communities,
+        modularity,
     )
     from viz.ma_plot import plot_ma
     from viz.pca_plot import plot_embedding, plot_pca

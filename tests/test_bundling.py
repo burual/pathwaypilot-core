@@ -251,7 +251,11 @@ def test_spec_bundle_groups_are_honoured() -> None:
 def test_large_graph_bundles_only_node_zoom() -> None:
     from eval.gen_large_graph import generate
 
-    graph = generate(node_count=400, community_count=6)
+    # 必须显式加密桥边（bridge_per_node=0.05）：多层 Louvain 把这张图切得很干净
+    # （400 节点 6 社区，默认桥边密度下全图只有 4 条跨社区边，且都不在抽样的
+    # 150 个可见节点里），而捆绑**只弯跨组的边**、同组内保持直线 —— 不加桥边时
+    # `bundled_edges` 为 0 是正确行为，断言会变成在检查一个不存在的前提。
+    graph = generate(node_count=400, community_count=6, bridge_per_node=0.05)
     node_spec = build_large_graph_spec(graph.nodes, graph.edges, zoom="node")
     community_spec = build_large_graph_spec(graph.nodes, graph.edges)
     assert node_spec.stats["edge_bundle"]["applied"] is True
