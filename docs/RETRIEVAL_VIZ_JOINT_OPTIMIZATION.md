@@ -1349,6 +1349,30 @@ label / kind / degree / score，genes 从头到尾没被读过，而真实 paylo
 70ms 是框架 + 3.8MB 请求体的 Pydantic 校验。后者省不掉，除非改成"传 graph_id
 而不是每次传全图"—— 那是另一套会话状态，不在本端点范围内。
 
+#### 前端可见性（`demo/semantic_zoom.html`）
+
+缓存不露出来，读者就只能相信"它应该更快了"。侧栏加了「缓存与往返」区块：
+每次请求追加一行，显示 `cache_status` 的中文标签与**浏览器端实测往返**
+（`fetch` 到 `response.json()` 解析完，含 3.8MB 请求体上传）。
+
+| 路径 | `cache_status` | 侧栏实测 |
+|---|---|---|
+| 首屏「生成并渲染」 | `miss` | 926 / 949 / 1066ms |
+| 点「重复请求」（同一张图） | `hit` | **128 / 130 / 147ms** |
+| 展开某社区 | 无该字段 | 「—（展开层无缓存）」——走的是 `/api/viz/render` |
+| 「返回全局」 | 恢复社区层那次的 `hit` | — |
+
+`stats` 表里 `cache_status` 只放原始取值（该表口径是"原样展示、不做美化"），
+中文解释放下方缓存区块：同一句话在窄侧栏里说两遍，那一行会挤成两截。
+
+「重复请求」按钮刻意**不重建合成图**。它要复现的是"展开后退回、社区/节点视图
+切换、多人看同一张图"这三种真实场景 —— 差别都不在图上，重建只会把 JS 合成图
+的耗时（约 60ms）掺进往返计时里。
+
+**真实浏览器验证**（Edge headless + CDP，`jsError=null`）：首屏 40 个超节点、
+`cache_status=miss` → 点重复请求得到 `hit` 且耗时降到 1/7 → 展开 `cluster_0`
+（125 节点）时侧栏改口为"展开层无缓存" → 返回全局恢复 `hit`。
+
 #### 诚实边界
 
 * **进程内**，不跨 worker。多 worker 部署时每个进程一份，命中率按 worker 数
@@ -1394,7 +1418,7 @@ label / kind / degree / score，genes 从头到尾没被读过，而真实 paylo
 | 相关性守恒 Spearman | ≥ 0.80 | ✅ 实测 1.00（3 组各 10 节点；`test_salience.py` + `test_retrieval_graph_api.py` 双重钉住） |
 | 单次渲染服务端耗时 p95 | ≤ 300ms（`K_vis=150`） | ⚠️ 已系统测量（`python -m eval.bench_render`，§7.12）：10 节点 ~17–30ms、40 节点 ~107–143ms 过线；150 节点 ~921–1160ms 未过线。**端点 `limit` 上限是 40**，150 只在直接调 viz 层时可达，不是线上配置。向量化优化把 40 节点从 ~217ms → ~107–143ms、150 从 ~1426 → ~921–1160ms，**所有布局指标逐位不变**（`test_viz_perf_equivalence.py` 钉住） |
 | 二次渲染漂移 | ≤ 0.15 | ✅ 实测 0.003–0.011（同参数重问）、0.019–0.023（`limit` 12→14）；顺序反转 0.0 |
-| 5k 大图社区聚合 | n_shown ≤ 150、耗时 < 1s、诚实回传聚合事实 | ✅ `viz/large_graph.py` + `viz/large_graph_cache.py`（§7.13/§7.16/§7.17/§7.18/§7.19）：5k/29636 边合成图多层检出 40 社区、Q=0.9713；γ 自动选择（默认）端到端 **0.70s**、固定 γ 0.33s、重复请求命中缓存 **0.16–0.26s**；`community_modularity`/`louvain_levels`/`louvain_resolution`/`louvain_plateau_width`/`cache_status` 等 16 项 stats 字段齐全 |
+| 5k 大图社区聚合 | n_shown ≤ 150、耗时 < 1s、诚实回传聚合事实 | ✅ `viz/large_graph.py` + `viz/large_graph_cache.py`（§7.13/§7.16/§7.17/§7.18/§7.19）：5k/29636 边合成图多层检出 40 社区、Q=0.9713；γ 自动选择（默认）端到端 **0.70s**、固定 γ 0.33s、重复请求命中缓存 **0.16–0.26s**；`community_modularity`/`louvain_levels`/`louvain_resolution`/`louvain_plateau_width`/`cache_status` 等 16 项 stats 字段齐全；演示页侧栏可见 `miss→hit`（CDP 实测 926→128ms） |
 | 前端语义缩放 | 点击/缩放切换粒度、可返回、诚实横幅、无 NaN | ✅ `POST /api/viz/large-graph` + `demo/semantic_zoom.html`（§7.15）：CDP 实测展开/返回/自动展开三条路径；95 超节点 / 450 超边，展开 62 节点 |
 | 边捆绑（束内中点离散度） | 降幅 ≥ 50%，且几何位移 ≤ 1% 画布 | ✅ `python -m eval.bench_bundle`（§7.14）：150 节点 / 450 边，强度 0.45 时离散度 **111.8 → 38.2（−66%）**，偏离弦中位 **7.0px（0.8% 画布）**，耗时 ≈3ms；端点逐位不动，`test_bundling.py` 22 项钉住。默认关闭，仅 `zoom="node"` 默认 0.45 |
 

@@ -53,14 +53,27 @@
   .pill.warn{border-color:#E9C46A;background:#FDF6E3;color:#8A6D1F}
   .pill.ok{border-color:#9BC4A8;background:#EEF7F0;color:#2F6B45}
   #chart{width:100%;height:640px}
-  .stat-row{display:flex;justify-content:space-between;font-size:12.5px;
+  .stat-row{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;
     padding:5px 0;border-bottom:1px dashed var(--border-soft)}
   .stat-row:last-child{border-bottom:0}
-  .stat-row span:first-child{color:var(--muted)}
-  .stat-row span:last-child{font-variant-numeric:tabular-nums}
+  .stat-row span:first-child{color:var(--muted);flex-shrink:0}
+  .stat-row span:last-child{font-variant-numeric:tabular-nums;text-align:right}
   .notes{font-size:12px;color:var(--muted);margin:10px 0 0;padding-left:16px}
   .notes li{margin:3px 0}
   .status{font-size:12px;color:var(--muted);min-height:18px;margin-top:8px}
+  .cache-log{display:flex;flex-direction:column;gap:4px;font-size:12px;margin-top:6px;
+    font-variant-numeric:tabular-nums}
+  .cache-row{display:flex;flex-direction:column;gap:2px;padding:5px 8px;border-radius:6px;
+    border:1px solid var(--border-soft);background:#fff}
+  .cache-row .head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .cache-row .tag{font-weight:600}
+  .cache-row .ms{color:var(--text2)}
+  .cache-row .note{color:var(--muted);font-size:11.5px}
+  .cache-row.hit{border-color:#C6DECE;background:#F5FAF7}
+  .cache-row.hit .tag{color:#2F6B45}
+  .cache-row.partial{border-color:#E9DCB4;background:#FDF9EC}
+  .cache-row.partial .tag{color:#8A6D1F}
+  .cache-row.miss .tag,.cache-row.off .tag{color:#8A4B5E}
   .legend{display:flex;gap:14px;font-size:12px;color:var(--text2);margin-top:8px;
     flex-wrap:wrap}
   .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
@@ -94,6 +107,8 @@
         </select>
       </label>
       <button id="loadBtn" class="btn primary">生成并渲染</button>
+      <button id="repeatBtn" class="btn ghost" disabled
+        title="用同一张图再发一次请求：首次 miss、再次 hit，两次往返之差就是缓存买到的">重复请求</button>
       <button id="resetBtn" class="btn ghost" disabled>返回全局</button>
       <label class="switch" title="缩放跨过阈值时，自动展开视口中心最近的社区">
         <input type="checkbox" id="autoChk"> 缩放自动展开
@@ -122,6 +137,14 @@
     <p class="hint">服务端 <code>stats</code> 原样展示，不做四舍五入美化。</p>
     <div id="stats"></div>
 
+    <h2 style="margin-top:16px">缓存与往返</h2>
+    <p class="hint" style="margin:0">
+      点工具栏「重复请求」用<strong>同一张图</strong>再发一次：首次 <code>miss</code>、
+      再次 <code>hit</code>，两次往返之差就是缓存买到的。耗时是浏览器端
+      <code>fetch</code> 到 <code>JSON</code> 解析完的完整往返，含 3.8&nbsp;MB 请求体上传。
+    </p>
+    <div id="cacheLog" class="cache-log"><span class="hint">还没有请求。</span></div>
+
     <h2 style="margin-top:16px">服务端提示</h2>
     <ul id="notes" class="notes"><li>等待渲染。</li></ul>
 
@@ -147,8 +170,18 @@ const state = {
   clusters: [],            // 服务端返回的簇索引
   expanded: null,          // 当前展开的簇
   honest: null,            // 全局诚实性数字（展开后仍然显示）
+  cacheLog: [],            // 最近几次请求的 cache_status + 往返耗时
   busy: false,
   autoExpandAt: 0,         // 防抖时间戳
+};
+
+// 服务端 stats["cache_status"] 的四个取值 → 侧栏上的中文标签。
+// 说明文字是必要的：`partial` 光看名字猜不出"复用了哪一半"。
+const CACHE_LABELS = {
+  hit: ["命中", "直接复用上次结果"],
+  partial: ["部分命中", "复用社区划分，重做了布局"],
+  miss: ["未命中", "划分与布局全部重算"],
+  off: ["未接缓存", "服务端没收到 cache 参数"],
 };
 
 const CHART = "chart";
@@ -407,6 +440,7 @@ function bboxOf(nodes, padRatio = 0.08) {
 // 3. 数据请求
 // ---------------------------------------------------------------------------
 async function fetchLargeGraph(graph) {
+  const startedAt = performance.now();
   const response = await fetch("/api/viz/large-graph", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -420,10 +454,12 @@ async function fetchLargeGraph(graph) {
     }),
   });
   const body = await response.json();
+  // 计时压在 json() 之后：用户感知的是"请求到能用的数据"，响应体解析也算进去。
+  const elapsedMs = performance.now() - startedAt;
   if (!response.ok || !body.success) {
     throw new Error(body.error ? body.error.message : JSON.stringify(body));
   }
-  return body.data;
+  return { data: body.data, elapsedMs };
 }
 
 async function fetchClusterSpec(cluster, graph) {
@@ -636,6 +672,15 @@ function renderStats(current, level) {
         ? "—（未扫描）"
         : `${honest.louvain_plateau_width} · 候选 ${honest.louvain_candidates} 档`,
     ],
+    [
+      // 这是"这份 data 怎么来的"，不是图的性质：hit 的含义是"这次没算，是上次算的"。
+      // 值只放服务端原始取值（本表的口径就是原样展示），中文解释在下方「缓存与往返」。
+      // 展开层走 /api/viz/render（另一条路径，不经过大图缓存），要与之区分。
+      "缓存 cache_status",
+      current.cache_status === undefined || current.cache_status === null
+        ? "—（展开层无缓存）"
+        : current.cache_status,
+    ],
     ["是否聚合 aggregation_applied", String(pick(current.aggregation_applied, "—（已展开一层）"))],
     [
       "质量门",
@@ -652,6 +697,34 @@ function renderStats(current, level) {
   $("stats").innerHTML = rows
     .map(([key, value]) => `<div class="stat-row"><span>${key}</span><span>${value}</span></div>`)
     .join("");
+}
+
+function recordRoundTrip(stats, elapsedMs, label) {
+  const status = stats.cache_status || "off";
+  const [tag, note] = CACHE_LABELS[status] || [status, "未知取值"];
+  state.cacheLog.push({ status, tag, note, elapsedMs, label });
+  // 只留最近 6 次：这一栏是"看 miss → hit 的落差"，不是审计日志。
+  if (state.cacheLog.length > 6) state.cacheLog.shift();
+  const container = $("cacheLog");
+  container.textContent = "";
+  for (const entry of state.cacheLog) {
+    const row = document.createElement("div");
+    row.className = `cache-row ${entry.status}`;
+    const head = document.createElement("div");
+    head.className = "head";
+    const tagEl = document.createElement("span");
+    tagEl.className = "tag";
+    tagEl.textContent = entry.tag;
+    const msEl = document.createElement("span");
+    msEl.className = "ms";
+    msEl.textContent = `${Math.round(entry.elapsedMs)} ms`;
+    head.append(tagEl, msEl);
+    const noteEl = document.createElement("span");
+    noteEl.className = "note";
+    noteEl.textContent = `${entry.note} · ${entry.label}`;
+    row.append(head, noteEl);
+    container.appendChild(row);
+  }
 }
 
 function renderNotes(warnings) {
@@ -708,10 +781,28 @@ function attachInteractions() {
   });
 }
 
+// 社区层的渲染收尾：首次请求与重复请求走同一条路径，否则两条分支迟早会漂。
+function applyCommunity(data, elapsedMs, label) {
+  state.spec = data.spec;
+  state.clusters = data.clusters;
+  state.honest = data.spec.stats;
+  renderCommunity();
+  renderStats(data.spec.stats, "community");
+  renderNotes(data.spec.warnings);
+  attachInteractions();
+  recordRoundTrip(data.spec.stats, elapsedMs, label);
+  $("repeatBtn").disabled = false;
+  const stats = data.spec.stats;
+  $("status").textContent = stats.aggregation_applied
+    ? `聚合完成：${fmt(stats.n_total)} 个节点 → ${fmt(stats.n_shown)} 个社区（${state.clusters.length} 个可展开）。点击超节点或放大到 28% 以下查看个体。`
+    : `小图直通：${fmt(stats.n_total)} 个节点全部画出，没有可展开的社区层。`;
+}
+
 async function load() {
   if (state.busy) return;
   state.busy = true;
   $("loadBtn").disabled = true;
+  $("repeatBtn").disabled = true;
   const params = new URLSearchParams(location.search);
   if (params.get("auto") === "1") $("autoChk").checked = true;
   let pendingExpand = params.get("expand");
@@ -723,23 +814,16 @@ async function load() {
     $("status").textContent =
       `合成图就绪：${fmt(state.graph.nodes.length)} 节点 / ${fmt(state.graph.edges.length)} 边；` +
       "请求服务端聚合…";
-    const data = await fetchLargeGraph(state.graph);
-    state.spec = data.spec;
-    state.clusters = data.clusters;
-    state.honest = data.spec.stats;
-    renderCommunity();
-    renderStats(data.spec.stats, "community");
-    renderNotes(data.spec.warnings);
-    attachInteractions();
-    const stats = data.spec.stats;
-    $("status").textContent = stats.aggregation_applied
-      ? `聚合完成：${fmt(stats.n_total)} 个节点 → ${fmt(stats.n_shown)} 个社区（${state.clusters.length} 个可展开）。点击超节点或放大到 28% 以下查看个体。`
-      : `小图直通：${fmt(stats.n_total)} 个节点全部画出，没有可展开的社区层。`;
+    // 合成图是确定性的（固定 seed），所以"同参数再生成"得到的是同一张图 ——
+    // 指纹一致，第二次请求才会命中。
+    const { data, elapsedMs } = await fetchLargeGraph(state.graph);
+    applyCommunity(data, elapsedMs, "生成并渲染");
   } catch (error) {
     $("status").textContent = "渲染失败：" + error.message;
   } finally {
     state.busy = false;
     $("loadBtn").disabled = false;
+    $("repeatBtn").disabled = !state.spec;
     // 深链：?expand=cluster_3 直接展开某个社区（可分享"我看到的这一簇"）。
     if (pendingExpand && state.clusters.some((item) => item.id === pendingExpand)) {
       const target = pendingExpand;
@@ -749,7 +833,28 @@ async function load() {
   }
 }
 
+// 重复请求：不重建合成图，直接把同一张图再发一次。这是缓存最典型的真实场景
+// （展开后退回、社区/节点视图切换、多个人看同一张图）。
+async function repeatRequest() {
+  if (state.busy || !state.graph) return;
+  state.busy = true;
+  $("loadBtn").disabled = true;
+  $("repeatBtn").disabled = true;
+  $("status").textContent = "用同一张图再请求一次…";
+  try {
+    const { data, elapsedMs } = await fetchLargeGraph(state.graph);
+    applyCommunity(data, elapsedMs, "重复请求");
+  } catch (error) {
+    $("status").textContent = "重复请求失败：" + error.message;
+  } finally {
+    state.busy = false;
+    $("loadBtn").disabled = false;
+    $("repeatBtn").disabled = false;
+  }
+}
+
 $("loadBtn").addEventListener("click", load);
+$("repeatBtn").addEventListener("click", repeatRequest);
 $("resetBtn").addEventListener("click", backToGlobal);
 
 // 首屏自动加载，省一次点击（失败时状态栏会写明原因）
