@@ -399,6 +399,7 @@ _EX_LARGE_GRAPH: dict[str, Any] = {
                 "louvain_candidates": 5,
                 "aggregation_applied": True,
                 "zoom_level": "community",
+                "cache_status": "miss",
             },
             "warnings": [
                 "已把 5000 个节点聚合成 40 个社区视图（原始 29636 条边，显示 450 条）；"
@@ -430,7 +431,8 @@ OK_LARGE_GRAPH: dict[int | str, dict[str, Any]] = {
             "cluster_count / aggregation_applied / zoom_level 五个诚实性字段，"
             "并附 community_modularity（划分 Q）、louvain_levels（实际层数）、"
             "louvain_resolution（选中的 γ）、louvain_plateau_width（该划分在 γ 上的"
-            "稳定跨度）与 louvain_candidates（扫了几档）"
+            "稳定跨度）与 louvain_candidates（扫了几档）；cache_status 说明本次是"
+            "整份复用（hit）/ 只复用划分（partial）/ 全部重算（miss）/ 未启用（off）"
         ),
         "content": {"application/json": {"example": _EX_LARGE_GRAPH}},
     }

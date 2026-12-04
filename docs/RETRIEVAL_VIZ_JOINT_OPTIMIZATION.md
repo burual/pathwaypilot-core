@@ -1268,9 +1268,9 @@ cumulative，profiler 开销放大后）。`typing.Mapping` 的 `isinstance` 会
 * **队列调度会换一个局部最优**。基准图上结论不变且 Q 不降，但它在数学上不是
   "同一个答案"，而是"同一类答案里不差的那个"。要逐位复现历史划分，请用参考
   实现（`_local_moving` + `_aggregate_level`，仍保留在模块里，作为差分测试基准）。
-* **没有做缓存**。同一张图重复请求（语义缩放的展开/返回）仍会重算；加一层按图
-  签名索引的 LRU 能把重复请求打到 ~5ms，但会给一个纯算法模块塞进全局状态，
-  暂不做。
+* **缓存不在算法模块里**。容器是 `viz/large_graph_cache.py`，
+  `build_large_graph_layers` 只接受一个注入的 `cache` 参数（默认 `None` =
+  不缓存、不付指纹成本），纯算法层仍然没有全局状态。见 §7.19。
 * **没有并行**。5 个 γ 相互独立，理论上多进程能再快，但 Windows 下 `spawn` 要
   序列化 29 636 条边，冷启动成本吃掉收益；线程受 GIL 限制无意义。
 
@@ -1278,7 +1278,90 @@ cumulative，profiler 开销放大后）。`typing.Mapping` 的 `isinstance` 会
 相等、偏移量单调、`Σweights = 2 × 边权和`、聚合层 `2m` 逐层守恒、成员自环继承、
 聚合出的跨社区边与参考实现逐条相等、队列调度 Q 不劣化、确定性、空图/单点边界。
 
-### 7.19 风险
+### 7.19 两级缓存：重复请求 0.8s → 0.16s（✅ 已落地）
+
+#### 问题
+
+§7.17 / §7.18 把冷启动压到 0.70s，但真实交互里**同一份图会被反复提交**：
+
+* 从展开的子图退回社区层（`demo/semantic_zoom.html` 的"返回"）；
+* 社区层 / 节点层是同一张图的两个 `zoom`；
+* 多人看同一张图（分享链接、报告嵌入）。
+
+这些请求的计算结果逐字节相同，重算是纯浪费。
+
+#### 为什么分两级
+
+| 缓存 | 命中条件 | 省掉 |
+|---|---|---|
+| 划分 | 图不变 + γ 策略不变 | 5 次全图 Louvain（5k 图 0.55s） |
+| 结果 | 图不变 + **全部**渲染参数不变 | 其余约 0.14s |
+
+只做结果缓存的话：用户把 `max_nodes` 从 150 拖到 180，整条链路重算，包括那 5 次
+Louvain —— 而那 5 次跟 `max_nodes` 一点关系都没有。
+
+#### key 用图指纹，不用请求体哈希
+
+请求体 3.8MB，`json.dumps` 再哈希要 40ms 以上；指纹只遍历节点字段与**已归一化
+的**边（归一化本来就要做，复用它的结果）：
+
+| 方案（5k 图） | 耗时 |
+|---|---|
+| 逐条 `json.dumps(sort_keys=True)` | 186ms |
+| 白名单字段 + 边（采用） | **52ms** |
+
+指纹覆盖影响渲染的字段（`id`/`entry_id`、`label`/`name`、`kind`/`node_type`、
+`x`、`y`、`score`）与全部边。**`genes` 不参与** —— `viz/network._node_hover` 只用
+label / kind / degree / score，genes 从头到尾没被读过，而真实 payload 几乎都带它
+（不认领就会让每条请求都判成"有未知字段"）。
+
+漏字段的防线是测试而不是运行时降级：
+`test_fingerprint_changes_with_every_rendered_field` 参数化覆盖每个渲染字段；
+`test_real_payload_fingerprint_stays_canonical` 在节点上出现未知字段时失败，提醒
+作者确认该字段是否影响渲染。
+
+指纹**对顺序敏感**（宁可少命中，不可错命中）：按内容排序再哈希要多花约 15ms 排
+29 636 条边，而真实链路里顺序本来就稳定（SQL 有 ORDER BY、前端合成图确定性）。
+
+#### 三个必须守住的边界
+
+1. **命中不能改变输出**：`test_cache_does_not_change_output` 比对"带缓存 / 不带
+   缓存 / 命中"三次的 `data`、`clusters`、`stats`（除 `cache_status`）逐字段相同。
+2. **缓存条目不能与调用方共享引用**：`put_result` / `get_result` 双向深拷贝
+   （3.1ms）。共享的后果是调用方改一下 `stats` 就把缓存写脏，症状是"第二次请求
+   结果不对"，比慢难查得多。
+3. **参数不可比较时放弃缓存**：`_hashable()` 遇到对象 / 回调返回 `None`，整个
+   请求退化为不缓存。宁可慢，也不能拼出会撞的 key。
+
+附带修了一处性能债：`isinstance(x, typing.Mapping)` 在 29 636 条边上比
+`collections.abc.Mapping` 慢一倍多（37ms vs 14ms），归一化 44ms → 35ms。
+
+#### 结果
+
+| 路径 | 优化前 | 优化后 |
+|---|---|---|
+| auto 首次（`miss`） | 725–881ms | 804–924ms（多付 52ms 指纹） |
+| auto 重复（`hit`） | 725–881ms | **161–255ms** |
+| 固定 γ=1 重复 | 416–454ms | 169–215ms |
+| 改 `max_nodes`（`partial`） | 725–881ms | 340ms |
+
+命中路径 161ms 里约 90ms 是函数级（归一化 35 + 指纹 52 + 深拷贝 3），其余约
+70ms 是框架 + 3.8MB 请求体的 Pydantic 校验。后者省不掉，除非改成"传 graph_id
+而不是每次传全图"—— 那是另一套会话状态，不在本端点范围内。
+
+#### 诚实边界
+
+* **进程内**，不跨 worker。多 worker 部署时每个进程一份，命中率按 worker 数
+  摊薄；要跨进程共享得换 Redis。
+* **TTL 15 分钟**、32 条划分 + 8 条结果（约 9MB）。图数据本身不变，过期只为
+  回收内存。
+* **miss 路径多付 52ms 指纹**（0.70s → 0.75s）。不传 `cache` 就不付。
+* **小图直通也缓存**：没聚合不代表不值得复用，语义统一（`test_small_graph_
+  passthrough_is_cached_too`）。
+
+**验证口径**：`tests/test_large_graph_cache.py` 30 项 + 端点接线 1 项。
+
+### 7.20 风险
 
 | 风险 | 影响 | 缓解 |
 |---|---|---|
@@ -1311,7 +1394,7 @@ cumulative，profiler 开销放大后）。`typing.Mapping` 的 `isinstance` 会
 | 相关性守恒 Spearman | ≥ 0.80 | ✅ 实测 1.00（3 组各 10 节点；`test_salience.py` + `test_retrieval_graph_api.py` 双重钉住） |
 | 单次渲染服务端耗时 p95 | ≤ 300ms（`K_vis=150`） | ⚠️ 已系统测量（`python -m eval.bench_render`，§7.12）：10 节点 ~17–30ms、40 节点 ~107–143ms 过线；150 节点 ~921–1160ms 未过线。**端点 `limit` 上限是 40**，150 只在直接调 viz 层时可达，不是线上配置。向量化优化把 40 节点从 ~217ms → ~107–143ms、150 从 ~1426 → ~921–1160ms，**所有布局指标逐位不变**（`test_viz_perf_equivalence.py` 钉住） |
 | 二次渲染漂移 | ≤ 0.15 | ✅ 实测 0.003–0.011（同参数重问）、0.019–0.023（`limit` 12→14）；顺序反转 0.0 |
-| 5k 大图社区聚合 | n_shown ≤ 150、耗时 < 1s、诚实回传聚合事实 | ✅ `viz/large_graph.py`（§7.13/§7.16/§7.17/§7.18）：5k/29636 边合成图多层检出 40 社区、Q=0.9713；γ 自动选择（默认）端到端 **0.70s**（HTTP 0.73–0.88s）、固定 γ 0.33s；`community_modularity`/`louvain_levels`/`louvain_resolution`/`louvain_plateau_width` 等 12 项 stats 字段齐全 |
+| 5k 大图社区聚合 | n_shown ≤ 150、耗时 < 1s、诚实回传聚合事实 | ✅ `viz/large_graph.py` + `viz/large_graph_cache.py`（§7.13/§7.16/§7.17/§7.18/§7.19）：5k/29636 边合成图多层检出 40 社区、Q=0.9713；γ 自动选择（默认）端到端 **0.70s**、固定 γ 0.33s、重复请求命中缓存 **0.16–0.26s**；`community_modularity`/`louvain_levels`/`louvain_resolution`/`louvain_plateau_width`/`cache_status` 等 16 项 stats 字段齐全 |
 | 前端语义缩放 | 点击/缩放切换粒度、可返回、诚实横幅、无 NaN | ✅ `POST /api/viz/large-graph` + `demo/semantic_zoom.html`（§7.15）：CDP 实测展开/返回/自动展开三条路径；95 超节点 / 450 超边，展开 62 节点 |
 | 边捆绑（束内中点离散度） | 降幅 ≥ 50%，且几何位移 ≤ 1% 画布 | ✅ `python -m eval.bench_bundle`（§7.14）：150 节点 / 450 边，强度 0.45 时离散度 **111.8 → 38.2（−66%）**，偏离弦中位 **7.0px（0.8% 画布）**，耗时 ≈3ms；端点逐位不动，`test_bundling.py` 22 项钉住。默认关闭，仅 `zoom="node"` 默认 0.45 |
 

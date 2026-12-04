@@ -55,6 +55,10 @@ Louvain 自实现（纯 Python），不引入 networkx/igraph/community。遍历
 净效果：5k 图自动选 γ 从 2.35s 降到约 0.70s（函数级）；真实 HTTP 端到端
 0.73–0.88s，其中约 60ms 是框架与 3.8MB 请求体的解析。
 
+重复请求的复用**不在本模块里**：缓存容器是 `viz/large_graph_cache.py`，
+`build_large_graph_layers` 只接受一个注入的 `cache` 参数（默认 `None` = 不缓存）。
+本模块因此保持"纯函数 + 无全局状态"，缓存命中与否不改变任何输出。
+
 ## 多层聚合为什么要小心
 
 多层 Louvain 的第二层是在"每个社区压成一个超节点"的图上再跑一次局部移动。
@@ -70,10 +74,13 @@ Louvain 自实现（纯 Python），不引入 networkx/igraph/community。遍历
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections import defaultdict, deque
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping, Sequence
+from enum import Enum
+from typing import Any, Protocol, Sequence
 
 from viz.network import build_network_spec
 from viz.spec import VizSpec
@@ -83,11 +90,13 @@ __all__ = [
     "DEFAULT_MAX_EDGES",
     "DEFAULT_MAX_NODES",
     "RESOLUTION_LADDER",
+    "GraphFingerprint",
     "aggregate",
     "apply_lod",
     "build_large_graph_layers",
     "build_large_graph_spec",
     "detect_communities",
+    "graph_fingerprint",
     "modularity",
     "select_resolution",
 ]
@@ -142,6 +151,118 @@ def _normalize_edges(edges: Sequence[Any]) -> list[tuple[str, str, float]]:
         seen.add(key)
         result.append((source, target, float(raw_weight)))
     return result
+
+
+#: 影响渲染输出的节点字段，也是缓存指纹覆盖的字段集。
+#:
+#: 与 `viz.network._coerce_nodes` / `_node_hover` 实际读取的字段一一对应
+#: （``id``/``entry_id``、``label``/``name``、``kind``/``node_type``、``x``/``y``、
+#: ``score``）。那里读新字段时**必须同步这里**，否则"图变了但指纹没变"，缓存会
+#: 静默返回上一张图的结果。
+#:
+#: 防漏的机制是测试而不是运行时降级：`tests/test_large_graph_cache.py` 里有一条
+#: `test_real_payload_fingerprint_stays_canonical`，用真实形状的 payload 断言
+#: `coverage == "canonical"`。节点上多出未知字段时它会失败，提醒作者确认该字段
+#: 是否影响渲染。
+_FINGERPRINT_NODE_FIELDS: tuple[str, ...] = (
+    "id",
+    "entry_id",
+    "label",
+    "name",
+    "kind",
+    "node_type",
+    "x",
+    "y",
+    "score",
+)
+_FINGERPRINT_NODE_KEYS = frozenset(_FINGERPRINT_NODE_FIELDS)
+
+#: 确实会出现在节点上、但**不参与渲染**的字段。
+#:
+#: ``genes`` 只用于调用方自己的展示，`viz.network` 从头到尾没读过它（hover 只有
+#: label / kind / degree / score）。真实 payload（`demo/semantic_zoom.html` 与
+#: `/api/viz/large-graph` 的调用方）几乎都带它，所以它必须被显式认领，否则每条
+#: 请求都会被判成"节点有未知字段"。
+_FINGERPRINT_BENIGN_FIELDS = frozenset({"genes"})
+
+#: 白名单 ∪ 认领集：节点的键落在这里面就算正常。
+_FINGERPRINT_KNOWN_FIELDS = _FINGERPRINT_NODE_KEYS | _FINGERPRINT_BENIGN_FIELDS
+
+
+@dataclass(frozen=True, slots=True)
+class GraphFingerprint:
+    """图的稳定指纹，用作缓存 key 的"图"部分。
+
+    ``coverage`` 是个诊断标记，**不改变哈希行为**：
+
+    * ``canonical``：节点字段都在已知集合内（正常情况）；
+    * ``extended``：出现了未知字段。指纹仍然只覆盖白名单字段 —— 也就是说这时
+      缓存**可能漏看**那个新字段。它不是自动保护，而是给人看的信号：
+      真出现了就说明该确认"这个字段影响渲染吗"，然后要么加进
+      `_FINGERPRINT_NODE_FIELDS`，要么加进 `_FINGERPRINT_BENIGN_FIELDS`。
+    """
+
+    digest: str
+    coverage: str
+    n_nodes: int
+    n_edges: int
+
+
+def graph_fingerprint(
+    nodes: Sequence[Any],
+    edges: Sequence[Any] | None = None,
+    *,
+    normalized: Sequence[tuple[str, str, float]] | None = None,
+) -> GraphFingerprint:
+    """算图的 blake2b-128 指纹。
+
+    为什么指纹能替代"哈希整个请求体"：请求体 3.8MB，序列化一遍再哈希要 40ms 以上；
+    这里只遍历节点字段与**已经归一化好的**边，5k 图约 50ms，而且归一化是本来就要
+    做的工作（传 `normalized` 即可复用）。
+
+    **指纹对顺序敏感**：边或节点换个顺序会得到不同 digest，表现为缓存未命中。
+    这是有意选的"宁可少命中，不可错命中"——按内容排序再哈希要多花约 15ms
+    排序 29 636 条边，而顺序本身在真实调用链里是稳定的（SQL 有 ORDER BY，
+    前端合成图是确定性的）。
+    """
+    normalized_edges = _normalize_edges(edges or []) if normalized is None else normalized
+
+    coverage = "canonical"
+    for node in nodes:
+        if isinstance(node, Mapping) and not _FINGERPRINT_KNOWN_FIELDS.issuperset(node):
+            coverage = "extended"
+            break
+
+    hasher = hashlib.blake2b(digest_size=16)
+    hasher.update(b"large-graph-fp/1\x00")
+
+    for node in nodes:
+        if not isinstance(node, Mapping):
+            # 裸节点（只给了 id）走 str 化，与 `_node_ids` 的取值规则一致
+            row = str(node)
+        else:
+            # 一整个节点拼成一行再 update：逐字段 update 在 5k × 9 上是 45 000 次
+            # C 调用，光函数调用开销就占了指纹总耗时的一半以上。
+            row = "\x1f".join(
+                # 字段缺失与字段为 None 写同样的空串：渲染器对两者一视同仁
+                # （都走 `_field` 的"取不到"分支），区分只会让缓存少命中。
+                "" if (value := node.get(field)) is None else str(value)
+                for field in _FINGERPRINT_NODE_FIELDS
+            )
+        hasher.update(row.encode())
+        hasher.update(b"\x00")
+
+    for source, target, weight in normalized_edges:
+        # repr 而不是 str：1 与 1.0 归一化后都是 float，但 repr 能保住 1.0 与
+        # 1.0001 的区别（大数量级下 str 的浮点格式化会丢精度）。
+        hasher.update(f"{source}\x01{target}\x02{float(weight)!r}\x03".encode())
+
+    return GraphFingerprint(
+        digest=hasher.hexdigest(),
+        coverage=coverage,
+        n_nodes=len(nodes),
+        n_edges=len(normalized_edges),
+    )
 
 
 def _modularity_gain(
@@ -610,6 +731,40 @@ class _ResolutionChoice:
     evaluated: tuple[tuple[float, int], ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _Partition:
+    """一次社区检测的全部结果，含"它是怎么被定下来的"。
+
+    存在的理由：划分要进缓存、它的元数据要进 `stats`，两处需要**同一份**东西。
+    改成五个平行局部变量后，加一个字段就要在缓存写入、缓存读取、stats 填充三处
+    同步改，漏一处就是"缓存命中后 stats 少了字段"这种只在第二次请求才出现的问题。
+    """
+
+    communities: dict[str, int]
+    levels: int
+    resolution: float
+    policy: str
+    plateau_width: float | None
+    candidates: int
+
+
+class _LayerCache(Protocol):
+    """`build_large_graph_layers` 需要的缓存能力（结构化类型，不强制继承）。
+
+    实现在 `viz.large_graph_cache.LargeGraphCache`。用 Protocol 而不是直接 import
+    那个类，是为了让缓存模块可以依赖本模块（拿 `_Partition` 的类型）而不产生循环
+    import —— 也让"传个假缓存进测试"不需要构造完整实例。
+    """
+
+    def get_partition(self, key: Any) -> _Partition | None: ...
+
+    def put_partition(self, key: Any, value: _Partition) -> None: ...
+
+    def get_result(self, key: Any) -> tuple[VizSpec, list[dict[str, Any]]] | None: ...
+
+    def put_result(self, key: Any, value: tuple[VizSpec, list[dict[str, Any]]]) -> None: ...
+
+
 def select_resolution(
     nodes: Sequence[Any],
     edges: Sequence[Any],
@@ -927,6 +1082,107 @@ def apply_lod(
     return ordered[:max_edges], max(0, len(ordered) - max_edges)
 
 
+# ---------------------------------------------------------------------------
+# 缓存 key
+#
+# 原则：**宁可放弃缓存，也不能拼出错误的 key**。两个不同参数撞到同一个 key，
+# 症状是"改了参数结果没变"，比慢难查一个数量级。所以这里只接受语义明确的类型，
+# 遇到自定义对象 / 回调 / 迭代器一律返回 None，由调用方跳过缓存（fail-open）。
+# ---------------------------------------------------------------------------
+
+
+#: 「这个参数没法安全比较」的哨兵。
+#:
+#: 不能用 `None` 当失败标记：`None` 本身是**合法参数值**（`bundle=None` 表示用
+#: 默认强度，`title=None` 表示不设标题）。拿 None 当哨兵会让这类请求永远不缓存 ——
+#: 而且看起来像"缓存没生效"，很难查到根因。
+_UNHASHABLE = object()
+
+
+def _hashable(value: Any) -> Any:
+    """把参数压成可比较、可哈希的形式；无法安全比较时返回 :data:`_UNHASHABLE`。"""
+    # bool 必须在 int 之前：`True == 1` 且 `hash(True) == hash(1)`，不分开就会让
+    # `bundle=True` 与 `bundle=1` 共用一条缓存。
+    if isinstance(value, bool):
+        return ("bool", value)
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, int):
+        return ("int", value)
+    if isinstance(value, float):
+        # 也包一层：`1.0 == 1`，不分开会让 `max_nodes=150` 与 `150.0` 混同。
+        # NaN 直接放弃（它不等于自身，作为 key 永远命不中，看起来像"缓存坏了"）。
+        return ("float", value) if math.isfinite(value) else _UNHASHABLE
+    if isinstance(value, Enum):
+        inner = _hashable(value.value)
+        return _UNHASHABLE if inner is _UNHASHABLE else ("enum", type(value).__name__, inner)
+    if isinstance(value, Mapping):
+        pairs: list[tuple[Any, Any]] = []
+        for key, item in value.items():
+            hashed_key, hashed_item = _hashable(key), _hashable(item)
+            if hashed_key is _UNHASHABLE or hashed_item is _UNHASHABLE:
+                return _UNHASHABLE
+            pairs.append((hashed_key, hashed_item))
+        # 排序让"同样的字典不同插入顺序"不算两个 key；repr 只用来定顺序，
+        # 不进入比较语义（元素类型可能混杂，无法直接比大小）。
+        return ("map", tuple(sorted(pairs, key=repr)))
+    if isinstance(value, (list, tuple, set, frozenset)):
+        items = [_hashable(item) for item in value]
+        if any(item is _UNHASHABLE for item in items):
+            return _UNHASHABLE
+        if isinstance(value, (set, frozenset)):
+            return ("set", tuple(sorted(items, key=repr)))
+        return ("seq", tuple(items))
+    return _UNHASHABLE
+
+
+def _partition_key(digest: str, resolution: float | str) -> tuple[Any, ...]:
+    """划分缓存的 key：**只有图和 γ 策略**。
+
+    `max_nodes` / `zoom` / 标题 / 边捆绑都不进来 —— 它们不影响社区划分。
+    这正是划分缓存比结果缓存命中面宽的原因：用户拖动"最多显示节点数"时，
+    那 5 次 Louvain 不该白跑。
+    """
+    if isinstance(resolution, str):
+        return ("partition", digest, "auto", RESOLUTION_LADDER, _MAX_LEVELS)
+    return ("partition", digest, ("float", float(resolution)), _MAX_LEVELS)
+
+
+def _result_key(
+    digest: str,
+    *,
+    zoom: str,
+    max_nodes: int,
+    max_edges: int,
+    resolution: float | str,
+    kwargs: Mapping[str, Any],
+) -> tuple[Any, ...] | None:
+    """结果缓存的 key：图 + **全部**渲染参数。任一参数不可比较就返回 None。"""
+    resolution_key = _hashable(resolution)
+    extras = _hashable(kwargs)
+    if resolution_key is _UNHASHABLE or extras is _UNHASHABLE:
+        return None
+    return (
+        "result",
+        digest,
+        zoom,
+        max_nodes,
+        max_edges,
+        resolution_key,
+        extras,
+    )
+
+
+def _cache_status(cache: Any | None, *, partition_hit: bool) -> str:
+    """写进 ``stats["cache_status"]``，让调用方看得出这次结果是怎么来的。
+
+    ``hit``（整份结果复用）在命中点提前 return，不走到这里。
+    """
+    if cache is None:
+        return "off"
+    return "partial" if partition_hit else "miss"
+
+
 def build_large_graph_layers(
     nodes: Sequence[Any],
     edges: Sequence[Any],
@@ -935,6 +1191,7 @@ def build_large_graph_layers(
     max_edges: int = DEFAULT_MAX_EDGES,
     zoom: str = "community",
     resolution: float | str = "auto",
+    cache: _LayerCache | None = None,
     **kwargs: Any,
 ) -> tuple[VizSpec, list[dict[str, Any]]]:
     """大规模图的可读渲染 + 簇索引：小图直通，大图聚合 + LOD 后交给 ``build_network_spec``。
@@ -963,6 +1220,11 @@ def build_large_graph_layers(
 
     小图直通时 `clusters` 同样为空：没有聚合就没有可展开的东西。
 
+    `cache` 传一个实现了 `_LayerCache` 的对象（生产用
+    `viz.large_graph_cache.LargeGraphCache`）就会启用两级缓存；传 ``None``（默认）
+    则完全不缓存，也不付指纹的 ~25ms。缓存与否**不影响输出**，只影响
+    ``stats["cache_status"]``（``off`` / ``miss`` / ``partial`` / ``hit``）。
+
     `kwargs` 原样透传给 `build_network_spec`（title / layout / iterations 等）。
     """
     if zoom not in {"community", "node"}:
@@ -973,12 +1235,38 @@ def build_large_graph_layers(
     if isinstance(resolution, str):
         if resolution != "auto":
             raise ValueError(f'resolution 只能是 "auto" 或正数，当前为 {resolution!r}')
-    elif resolution <= 0:
-        raise ValueError(f"resolution 必须 > 0，当前为 {resolution}")
+    elif not math.isfinite(resolution) or resolution <= 0:
+        # inf / NaN 也要拒：`nan <= 0` 是 False，只判 `<= 0` 会让 NaN 一路进到
+        # Louvain，那里所有比较都返回 False —— 不报错，但划分毫无意义。
+        raise ValueError(f"resolution 必须 > 0 且为有限值，当前为 {resolution}")
 
     n_total = len(nodes)
     normalized = _normalize_edges(edges)
     n_edge_total = len(normalized)
+
+    # 指纹只在真要缓存时才算（5k 图约 25ms）：不传 cache 的调用方不该为它付钱。
+    fingerprint = graph_fingerprint(nodes, normalized=normalized) if cache is not None else None
+    result_key = (
+        _result_key(
+            fingerprint.digest,
+            zoom=zoom,
+            max_nodes=max_nodes,
+            max_edges=max_edges,
+            resolution=resolution,
+            kwargs=kwargs,
+        )
+        if fingerprint is not None
+        else None
+    )
+    # 结果缓存：命中就直接返回，连归一化之后的所有步骤都省掉。
+    if cache is not None and result_key is not None:
+        cached = cache.get_result(result_key)
+        if cached is not None:
+            cached_spec, cached_clusters = cached
+            # 缓存里存的是首次计算时的状态（miss / partial）。副本已深拷贝，
+            # 改写它不会污染缓存条目。
+            cached_spec.stats["cache_status"] = "hit"
+            return cached_spec, cached_clusters
 
     if n_total <= max_nodes and n_edge_total <= max_edges:
         # build_network_spec 只接受 dict / Pydantic 边，不接受裸 tuple；
@@ -1004,31 +1292,53 @@ def build_large_graph_layers(
                 "louvain_resolution_policy": "none",
                 "louvain_plateau_width": None,
                 "louvain_candidates": 0,
+                "cache_status": _cache_status(cache, partition_hit=False),
             }
         )
+        if cache is not None and result_key is not None:
+            cache.put_result(result_key, (spec, []))
         return spec, []
 
     # 归一化与建图只做一次：5 个 γ 共享同一份不可变 CSR，modularity / aggregate
     # 也复用同一份归一化边（原先这一步在一次请求里被重复了 8 遍）。
     graph = _build_csr(_node_ids(nodes), normalized)
 
-    if isinstance(resolution, str):
-        choice = _select_from_graph(graph, ladder=RESOLUTION_LADDER, max_levels=_MAX_LEVELS)
-        communities = choice.communities
-        louvain_levels = choice.levels
-        resolution_value: float = choice.resolution
-        resolution_policy = "auto"
-        plateau_width: float | None = choice.plateau_width
-        candidates = len(choice.evaluated)
-    else:
-        labels, louvain_levels = _louvain_positions(
-            graph, resolution=float(resolution), max_levels=_MAX_LEVELS
-        )
-        communities = dict(zip(graph.ids, labels, strict=True))
-        resolution_value = float(resolution)
-        resolution_policy = "fixed"
-        plateau_width = None  # 固定 γ 没扫阶梯，没有平台宽度可言
-        candidates = 1
+    # 划分缓存：key 只有"图 + γ 策略"，与 max_nodes / zoom / 标题无关。用户拖动
+    # "最多显示节点数"时，那 5 次 Louvain 可以整段复用。
+    partition_key = (
+        _partition_key(fingerprint.digest, resolution) if fingerprint is not None else None
+    )
+    partition: _Partition | None = None
+    if cache is not None and partition_key is not None:
+        partition = cache.get_partition(partition_key)
+    partition_hit = partition is not None
+    if partition is None:
+        if isinstance(resolution, str):
+            choice = _select_from_graph(graph, ladder=RESOLUTION_LADDER, max_levels=_MAX_LEVELS)
+            partition = _Partition(
+                communities=choice.communities,
+                levels=choice.levels,
+                resolution=choice.resolution,
+                policy="auto",
+                plateau_width=choice.plateau_width,
+                candidates=len(choice.evaluated),
+            )
+        else:
+            labels, levels = _louvain_positions(
+                graph, resolution=float(resolution), max_levels=_MAX_LEVELS
+            )
+            partition = _Partition(
+                communities=dict(zip(graph.ids, labels, strict=True)),
+                levels=levels,
+                resolution=float(resolution),
+                policy="fixed",
+                plateau_width=None,  # 固定 γ 没扫阶梯，没有平台宽度可言
+                candidates=1,
+            )
+        if cache is not None and partition_key is not None:
+            cache.put_partition(partition_key, partition)
+    communities = partition.communities
+
     if zoom == "community":
         visible_nodes, visible_edges, merged = _aggregate_normalized(
             nodes, normalized, communities, max_nodes=max_nodes
@@ -1109,17 +1419,18 @@ def build_large_graph_layers(
             # 社区划分质量：多层聚合的"没白干"证据。Q 越低社区越可疑，
             # 前端可以据此提示"当前划分结构很弱，聚合视图参考价值有限"。
             "community_modularity": round(_modularity_of(graph, communities, resolution=1.0), 4),
-            "louvain_levels": louvain_levels,
+            "louvain_levels": partition.levels,
             # γ 是谁定的、凭什么定的。三个字段一起看才有意义：
             # γ 单独看毫无信息量，配上平台宽度才知道这个划分稳不稳。
-            "louvain_resolution": resolution_value,
-            "louvain_resolution_policy": resolution_policy,
-            "louvain_plateau_width": plateau_width,
-            "louvain_candidates": candidates,
+            "louvain_resolution": partition.resolution,
+            "louvain_resolution_policy": partition.policy,
+            "louvain_plateau_width": partition.plateau_width,
+            "louvain_candidates": partition.candidates,
             "aggregation_applied": zoom == "community",
             "merged_communities": merged,
             "dropped_edges": dropped + (n_edge_total - len(visible_edges)),
             "zoom_level": zoom,
+            "cache_status": _cache_status(cache, partition_hit=partition_hit),
         }
     )
     if zoom == "community":
@@ -1135,7 +1446,11 @@ def build_large_graph_layers(
             f"节点数 {n_total} 超过视觉容量 {max_nodes}，当前为节点级视图；"
             f"仅显示 {len(kept_edges)}/{n_edge_total} 条最强边（LOD）。",
         )
-    return spec, _cluster_index(spec, nodes, communities, max_nodes=max_nodes, zoom=zoom)
+    clusters = _cluster_index(spec, nodes, communities, max_nodes=max_nodes, zoom=zoom)
+    if cache is not None and result_key is not None:
+        # 存的是"首次计算"的完整状态；命中时再由调用方把 cache_status 改成 hit。
+        cache.put_result(result_key, (spec, clusters))
+    return spec, clusters
 
 
 def _cluster_index(

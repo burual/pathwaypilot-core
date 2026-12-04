@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import get_search_service
+from app.deps import large_graph_cache as get_large_graph_cache
 from app.deps import layout_cache as get_layout_cache
 from app.routes.viz_docs import (
     CHARTS_DESC,
@@ -39,6 +40,7 @@ from viz.large_graph import (
     DEFAULT_MAX_NODES,
     build_large_graph_layers,
 )
+from viz.large_graph_cache import LargeGraphCache
 from viz.mmr import MMRSelection, relevance_order, select_diverse, topk_summary
 from viz.network import LayoutMode, LayoutTrace, build_network_spec
 from viz.retrieval_graph import (
@@ -468,11 +470,19 @@ def search_graph_endpoint(
     description=LARGE_GRAPH_DESC,
     responses={**OK_LARGE_GRAPH},
 )
-def large_graph_endpoint(payload: LargeGraphParams) -> Any:
+def large_graph_endpoint(
+    payload: LargeGraphParams,
+    cache: Annotated[LargeGraphCache, Depends(get_large_graph_cache)],
+) -> Any:
     """聚合 + 布局 + 簇索引一次返回；展开某个簇由前端调 `/api/viz/render`。
 
-    不做"展开后服务端记住父图"的状态：那需要图缓存、过期与多 worker 一致性，
-    而语义缩放真正需要的只是"父图坐标"，已经随 clusters 返回了。
+    不做"展开后服务端记住父图"的**会话状态** —— 那需要把 5k 节点挂在某个 session
+    上、处理过期与多 worker 一致性。语义缩放真正需要的只是"父图坐标"，已经随
+    clusters 返回了，展开请求自带子图节点。
+
+    这里用的是另一种缓存：**同一份输入的重复计算复用**（划分 / 整份结果，见
+    `viz.large_graph_cache`）。它不改变"每次请求都自带完整图"的契约，只是让
+    "退回社区层"这类必然重复的请求不必重跑 5 次 Louvain。
     """
     try:
         default_title = "大规模图社区视图" if payload.zoom == "community" else "大规模图节点视图"
@@ -483,6 +493,7 @@ def large_graph_endpoint(payload: LargeGraphParams) -> Any:
             max_edges=payload.max_edges,
             zoom=payload.zoom,
             resolution=payload.resolution,
+            cache=cache,
             title=payload.title or default_title,
             iterations=payload.iterations,
             bundle=payload.bundle,

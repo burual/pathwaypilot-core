@@ -936,7 +936,8 @@ POST /api/viz/large-graph
                          "community_modularity": 0.9713, "louvain_levels": 3,
                          "louvain_resolution": 1.0, "louvain_resolution_policy": "auto",
                          "louvain_plateau_width": 4.159, "louvain_candidates": 5,
-                         "aggregation_applied": true, "zoom_level": "community" } },
+                         "aggregation_applied": true, "zoom_level": "community",
+                         "cache_status": "miss" } },
     "clusters": [
       { "id": "cluster_0", "community": 0, "label": "社区 0（125 节点）",
         "member_count": 125, "member_ids": ["n00000", "..."], "x": 462.1, "y": 215.3 }
@@ -971,10 +972,41 @@ POST /api/viz/large-graph
 单点命中说明换一档 γ 就散架。也正因为 γ 是模型参数而非可观测量，本端点
 **不声称**社区数等于"真实的社区个数"。
 
-`auto` 会多跑 4 次全图 Louvain（5k 图约 +2 s，端到端约 2.7 s）。对延迟敏感
-或需要复现历史划分时传固定 γ（例如 `"resolution": 1.0`，5k 图端到端约 0.8 s）。
+`auto` 会多跑 4 次全图 Louvain（5k 图端到端约 0.7 s；传固定 γ 约 0.35 s）。
+对延迟敏感或需要复现历史划分时传固定 γ（例如 `"resolution": 1.0`）。
 
 `zoom=node` 或小图直通时 `clusters` 为空：没有聚合就没有第二层。
+
+### 缓存（两级、进程内）
+
+同一份图会被反复提交：从展开视图退回社区层、社区/节点视图切换、多人看同一张图。
+这些请求的结果**逐字节相同**，所以端点带了两级进程内缓存
+（`viz/large_graph_cache.py`）：
+
+| 级别 | 命中条件 | 省掉 |
+|---|---|---|
+| 划分 | 图不变 + γ 策略不变 | 5 次全图 Louvain（5k 图约 0.55 s） |
+| 结果 | 图不变 + **全部**渲染参数不变 | 其余全部 |
+
+`stats.cache_status` 说明本次结果怎么来的：
+
+| 值 | 含义 | 5k 图 HTTP 端到端 |
+|---|---|---|
+| `hit` | 整份结果复用 | 0.16–0.26 s |
+| `partial` | 划分复用、结果重算（如只改了 `max_nodes` / `title`） | 0.34 s |
+| `miss` | 全部重算（含约 50 ms 图指纹） | 0.8–0.9 s |
+| `off` | 未启用缓存（直接调库函数时） | — |
+
+缓存 key 是图的 blake2b 指纹，覆盖影响渲染的节点字段（`id`/`entry_id`、`label`/
+`name`、`kind`/`node_type`、`x`、`y`、`score`）与全部边。**`genes` 不参与** ——
+它不进渲染（hover 只有 label / kind / degree / score），改它不会让缓存失效。
+
+缓存**不改变输出**：同一份输入，带缓存与不带缓存的 `spec` / `clusters` / `stats`
+逐字段相同（只有 `cache_status` 不同），
+`tests/test_large_graph_cache.py::test_cache_does_not_change_output` 钉住了这一点。
+
+⚠️ 缓存是**进程内**的，TTL 15 分钟、上限 32 条划分 + 8 条结果（约 9 MB）。
+多 worker 部署时每个进程各一份，命中率按 worker 数摊薄；要跨进程共享得换 Redis。
 
 ```bash
 curl -s -X POST http://localhost:8000/api/viz/large-graph \

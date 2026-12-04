@@ -16,11 +16,13 @@ from example_gene_service import GeneService
 from repositories import GeneRepository, PathwaySearchRepository, get_repository
 from search_service import SearchService
 from utils.cache import MemoryBackend
+from viz.large_graph_cache import LargeGraphCache
 from viz.stability import LayoutCache
 
 __all__ = [
     "get_gene_service",
     "get_search_service",
+    "large_graph_cache",
     "layout_cache",
     "reset_shared_cache",
     "shared_cache",
@@ -50,16 +52,33 @@ def layout_cache() -> LayoutCache:
     return _layout_cache
 
 
+#: 进程级大图渲染缓存：社区划分 + 完整结果两级（见 `viz.large_graph_cache`）。
+#: 5k 图一次 auto-γ 要跑 5 次全图 Louvain（约 0.55s），而"从展开视图退回社区层"
+#: 会把父图原样重发一遍 —— 那是同一次计算。
+#:
+#: 容量按内存算：划分一条约 60KB（5k 个 int），结果一条约 0.4–0.8MB（含成员 id），
+#: 32 + 8 在 5k 图上合计约 9MB；端点上限 20 000 节点时单条约 1.5MB、合计约 17MB。
+#: 要再大就该换 Redis，而不是在这台机器上堆内存。
+_large_graph_cache = LargeGraphCache(ttl=900.0, max_partitions=32, max_results=8)
+
+
+def large_graph_cache() -> LargeGraphCache:
+    """当前进程的大图渲染缓存（路由与测试共用同一个实例）。"""
+    return _large_graph_cache
+
+
 def reset_shared_cache() -> None:
-    """清空**所有**进程级缓存（服务数据缓存 + 布局快照）。
+    """清空**所有**进程级缓存（服务数据缓存 + 布局快照 + 大图渲染）。
 
     ⚠️ 测试必须每个用例前后各调一次：共享缓存是**跨用例存活**的模块级状态，
     不清就会让上一个用例缓存住的实体泄漏到下一个用例里，出现「单跑绿、全跑红」。
     布局快照同理：上一个用例给 `signaling` 画了 3 个节点，下一个用例拿它当种子
-    会得到 `layout_stability="rebuilt"`，断言就飘了。
+    会得到 `layout_stability="rebuilt"`，断言就飘了。大图缓存更直接：同样的
+    5k 图在第二个用例里会直接命中 `cache_status="hit"`，而不是预期的 `"miss"`。
     """
     _shared_cache.clear()
     _layout_cache.clear()
+    _large_graph_cache.clear()
 
 
 def get_gene_service(db: Annotated[Session, Depends(get_db)]) -> GeneService:
