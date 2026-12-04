@@ -41,6 +41,7 @@ __all__ = [
     "DEFAULT_MAX_NODES",
     "aggregate",
     "apply_lod",
+    "build_large_graph_layers",
     "build_large_graph_spec",
     "detect_communities",
 ]
@@ -261,17 +262,20 @@ def detect_communities(
     return {original: renumber[community] for original, community in final_community_of.items()}
 
 
-def aggregate(
+def _group_members(
     nodes: Sequence[Any],
-    edges: Sequence[Any],
     communities: Mapping[str, int],
     *,
-    max_nodes: int = DEFAULT_MAX_NODES,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
-    """把社区压成超节点，跨社区边合并为超边。
+    max_nodes: int,
+) -> tuple[dict[int, list[dict[str, Any]]], int]:
+    """按社区分组；社区数超过 `max_nodes` 时，小社区并入残差组 ``-1``。
 
-    社区数超过 `max_nodes` 时按规模降序取前 `max_nodes` 个，其余并入"其他"
-    超节点（编号 -1），保证超节点数硬上限。返回 ``(超节点, 超边, 被合并的社区数)``。
+    返回 ``(社区编号 → 成员节点, 被合并的社区数)``。
+
+    ⚠️ 这份分组规则必须与 `aggregate` 共用一份实现：前端拿到的"可展开簇"
+    是 `build_large_graph_layers` 按它算的，图上画的超节点是 `aggregate` 按它
+    画的。两处各写一遍，一旦 `max_nodes` 边界条件（`max_nodes - 1` 还是
+    `max_nodes`）对不上，用户点开的簇就会和画面上那个超节点不是同一批节点。
     """
     if max_nodes < 1:
         raise ValueError(f"max_nodes 必须 ≥ 1，当前为 {max_nodes}")
@@ -284,7 +288,7 @@ def aggregate(
                 dict(node) if isinstance(node, Mapping) else {"id": node_id}
             )
     if not members:
-        return [], [], 0
+        return {}, 0
 
     ranked = sorted(members, key=lambda c: (-len(members[c]), c))
     keep = ranked[: max_nodes - 1] if len(ranked) > max_nodes else ranked
@@ -292,6 +296,24 @@ def aggregate(
     groups: dict[int, list[dict[str, Any]]] = {c: members[c] for c in keep}
     if merged:
         groups[_OTHER_COMMUNITY] = [node for c in merged for node in members[c]]
+    return groups, len(merged)
+
+
+def aggregate(
+    nodes: Sequence[Any],
+    edges: Sequence[Any],
+    communities: Mapping[str, int],
+    *,
+    max_nodes: int = DEFAULT_MAX_NODES,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """把社区压成超节点，跨社区边合并为超边。
+
+    社区数超过 `max_nodes` 时按规模降序取前 `max_nodes` 个，其余并入"其他"
+    超节点（编号 -1），保证超节点数硬上限。返回 ``(超节点, 超边, 被合并的社区数)``。
+    """
+    groups, merged_count = _group_members(nodes, communities, max_nodes=max_nodes)
+    if not groups:
+        return [], [], 0
 
     super_nodes: list[dict[str, Any]] = []
     for community in sorted(groups):
@@ -304,7 +326,7 @@ def aggregate(
         label = (
             f"社区 {community}（{len(group)} 节点）"
             if community != _OTHER_COMMUNITY
-            else f"其他社区（{len(merged)} 个，{len(group)} 节点）"
+            else f"其他社区（{merged_count} 个，{len(group)} 节点）"
         )
         super_nodes.append(
             {
@@ -342,7 +364,7 @@ def aggregate(
                 "weight": weight,
             }
         )
-    return super_nodes, super_edges, len(merged)
+    return super_nodes, super_edges, merged_count
 
 
 def apply_lod(
@@ -366,7 +388,7 @@ def apply_lod(
     return ordered[:max_edges], max(0, len(ordered) - max_edges)
 
 
-def build_large_graph_spec(
+def build_large_graph_layers(
     nodes: Sequence[Any],
     edges: Sequence[Any],
     *,
@@ -374,13 +396,27 @@ def build_large_graph_spec(
     max_edges: int = DEFAULT_MAX_EDGES,
     zoom: str = "community",
     **kwargs: Any,
-) -> VizSpec:
-    """大规模图的可读渲染：小图直通，大图聚合 + LOD 后交给 ``build_network_spec``。
+) -> tuple[VizSpec, list[dict[str, Any]]]:
+    """大规模图的可读渲染 + 簇索引：小图直通，大图聚合 + LOD 后交给 ``build_network_spec``。
+
+    返回 ``(spec, clusters)``。`clusters` 是语义缩放的"第二层入口"，每个元素：
+
+    ``{id, community, label, member_count, member_ids, x, y}``
+
+    * ``id`` 与 `spec.data.nodes` 里的超节点 id 同源（``cluster_{c}``），前端拿
+      hover 到的点就能直接反查；
+    * ``x`` / ``y`` 是超节点在**父图坐标系**里的像素位置 —— 展开动画的起点，
+      没有它就只能瞬移，用户会失去"我从哪进来的"；
+    * ``member_ids`` 而不是成员节点本体：前端已持有全量图，回传一份 5k 节点的
+      副本只会让响应体翻几倍。
 
     `zoom` 取值：
 
-    * ``community``（默认）：聚合为社区超节点；
-    * ``node``：不聚合，仍做 LOD 边抽样（适用于节点数 ≤ max_nodes 但边太密的图）。
+    * ``community``（默认）：聚合为社区超节点，`clusters` 非空；
+    * ``node``：不聚合，仍做 LOD 边抽样（适用于节点数 ≤ max_nodes 但边太密的图），
+      `clusters` 为空 —— 节点级视图里"簇"就是节点自己，没有第二层。
+
+    小图直通时 `clusters` 同样为空：没有聚合就没有可展开的东西。
 
     `kwargs` 原样透传给 `build_network_spec`（title / layout / iterations 等）。
     """
@@ -411,7 +447,7 @@ def build_large_graph_spec(
                 "zoom_level": zoom,
             }
         )
-        return spec
+        return spec, []
 
     communities = detect_communities(nodes, normalized)
     if zoom == "community":
@@ -510,4 +546,67 @@ def build_large_graph_spec(
             f"节点数 {n_total} 超过视觉容量 {max_nodes}，当前为节点级视图；"
             f"仅显示 {len(kept_edges)}/{n_edge_total} 条最强边（LOD）。",
         )
+    return spec, _cluster_index(spec, nodes, communities, max_nodes=max_nodes, zoom=zoom)
+
+
+def _cluster_index(
+    spec: VizSpec,
+    nodes: Sequence[Any],
+    communities: Mapping[str, int],
+    *,
+    max_nodes: int,
+    zoom: str,
+) -> list[dict[str, Any]]:
+    """从已渲染的 spec 里抽出可展开簇（超节点 id / 成员 / 父图坐标）。
+
+    坐标取自 `spec.data.nodes` 而不是重算布局：用户点的是画面上那个点，
+    展开动画的起点就必须是同一个像素位置；重算一遍等于赌两次布局一致。
+    """
+    if zoom != "community":
+        return []
+    groups, _merged = _group_members(nodes, communities, max_nodes=max_nodes)
+    if not groups:
+        return []
+    rendered = {
+        str(node.get("id", "")): node
+        for node in spec.data.get("nodes", [])
+        if isinstance(node, Mapping)
+    }
+    clusters: list[dict[str, Any]] = []
+    for community in sorted(groups):
+        cluster = rendered.get(f"cluster_{community}")
+        if cluster is None:
+            # 理论上不会发生（aggregate 与这里用同一份分组规则）；真发生了就跳过，
+            # 编一个 x=0,y=0 的簇只会把用户带到画布角落。
+            continue
+        member_ids = sorted(
+            str(member.get("id", "")) for member in groups[community] if member.get("id")
+        )
+        clusters.append(
+            {
+                "id": f"cluster_{community}",
+                "community": community,
+                "label": str(cluster.get("label") or f"cluster_{community}"),
+                "member_count": len(member_ids),
+                "member_ids": member_ids,
+                "x": float(cluster.get("x", 0.0)),
+                "y": float(cluster.get("y", 0.0)),
+            }
+        )
+    return clusters
+
+
+def build_large_graph_spec(
+    nodes: Sequence[Any],
+    edges: Sequence[Any],
+    *,
+    max_nodes: int = DEFAULT_MAX_NODES,
+    max_edges: int = DEFAULT_MAX_EDGES,
+    zoom: str = "community",
+    **kwargs: Any,
+) -> VizSpec:
+    """只要 spec 的旧入口；需要簇索引（语义缩放）时用 `build_large_graph_layers`。"""
+    spec, _clusters = build_large_graph_layers(
+        nodes, edges, max_nodes=max_nodes, max_edges=max_edges, zoom=zoom, **kwargs
+    )
     return spec

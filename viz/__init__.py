@@ -82,6 +82,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "detect_communities": "viz.large_graph",
     "aggregate": "viz.large_graph",
     "apply_lod": "viz.large_graph",
+    "build_large_graph_layers": "viz.large_graph",
     "build_large_graph_spec": "viz.large_graph",
     "DEFAULT_BUNDLE_STRENGTH": "viz.large_graph",
     # ── P3.2 边捆绑（改 trace 坐标） ──
@@ -104,6 +105,7 @@ __all__ = [
     "aggregate",
     "apply_lod",
     "apply_matplotlib_rcparams",
+    "build_large_graph_layers",
     "build_large_graph_spec",
     "bundle_edges",
     "classify",
@@ -166,6 +168,7 @@ if TYPE_CHECKING:  # 仅供静态分析/IDE 补全；运行时不执行
         DEFAULT_MAX_NODES,
         aggregate,
         apply_lod,
+        build_large_graph_layers,
         build_large_graph_spec,
         detect_communities,
     )

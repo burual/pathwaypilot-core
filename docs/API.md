@@ -146,6 +146,7 @@ curl -s http://localhost:8000/api/genes/1 -H "Authorization: Bearer $TOKEN"
 | `POST` | `/api/viz/render` | 按 2D/3D 模式渲染图表规格 | `200` |
 | `GET` | `/api/viz/network/{pathway_id}` | 读取通路拓扑并渲染网络图 | `200` / `404` |
 | `GET` | `/api/viz/search-graph` | 检索结果 → MMR 选子图 → 通路相似度网络图（相关性守恒） | `200` / `404` |
+| `POST` | `/api/viz/large-graph` | 大规模图聚合成社区视图 + 可展开簇索引（语义缩放） | `200` |
 | `GET` | `/api/skills/openai.json` | 导出 OpenAI function-calling tools | `200` |
 | `GET` | `/api/skills/prompt.md` | 导出系统提示词 | `200` |
 | `POST` | `/api/skills/execute` | 执行一次大模型 tool_call | `200` |
@@ -899,6 +900,67 @@ curl -s 'http://localhost:8000/api/viz/search-graph?q=signaling&limit=12&pool=30
 # 对照实验：关掉 MMR，看 top-k 原本会画出什么
 curl -s 'http://localhost:8000/api/viz/search-graph?q=signaling&limit=12&mmr=false'
 ```
+
+### 3.13 大规模图社区视图（语义缩放第一层）
+
+```
+POST /api/viz/large-graph
+```
+
+把大图聚合成社区视图，并同时返回**可展开簇索引** —— 语义缩放（远景看社区、
+近景看通路）的服务端一半。5 000 节点的力导向是 O(n²) 斥力 + O(E²) 交叉统计
+（实测 56 s），而且画出来是一团毛球；这里先用 Louvain 检出社区、压成
+≤ `max_nodes` 个超节点，再复用 `build_network_spec` 的布局与质量门。
+
+**请求体**
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `nodes` | array | 必填 | 每项至少含 `id`，可选 `label` / `score` / `genes`；上限 20 000 |
+| `edges` | array | `[]` | 每项含 `source` / `target`，可选 `weight`；上限 200 000 |
+| `max_nodes` | int | 150 | 超节点数上限（1–1 000），超出的社区并入「其他社区」 |
+| `max_edges` | int | 450 | LOD 保留的边数（0–20 000），按权重降序截断 |
+| `zoom` | enum | `community` | `community` 聚合出簇；`node` 不聚合，只做 LOD |
+| `bundle` | float | 0 | 边捆绑强度（仅 `zoom=node` 生效） |
+| `title` / `iterations` | — | — | 标题、力导向迭代上限（10–500） |
+
+**响应**
+
+```json
+{
+  "success": true,
+  "data": {
+    "spec": { "chart_type": "network", "data": { "nodes": [], "edges": [], "traces": [] },
+              "stats": { "n_total": 5000, "n_shown": 95, "cluster_count": 95,
+                         "aggregation_applied": true, "zoom_level": "community" } },
+    "clusters": [
+      { "id": "cluster_0", "community": 0, "label": "社区 0（62 节点）",
+        "member_count": 62, "member_ids": ["n00000", "..."], "x": 462.1, "y": 215.3 }
+    ]
+  },
+  "meta": { "n_total": 5000, "n_shown": 95, "cluster_count": 95, "expandable": 95 }
+}
+```
+
+| 簇字段 | 为什么需要它 |
+|---|---|
+| `id` | 与 `spec.data.nodes` 里的超节点 id 同源，hover 到的点可直接反查 |
+| `member_ids` | 前端已持有全量图，自行筛子图；不重复回传 5 000 个节点副本 |
+| `x` / `y` | 超节点在父图坐标系里的像素位置 —— 展开动画的起点，没有它只能瞬移 |
+
+`zoom=node` 或小图直通时 `clusters` 为空：没有聚合就没有第二层。
+
+```bash
+curl -s -X POST http://localhost:8000/api/viz/large-graph \
+  -H 'Content-Type: application/json' \
+  -d '{"nodes":[{"id":"n1","score":0.9}],"edges":[{"source":"n1","target":"n2"}],"max_nodes":150}'
+```
+
+展开某个簇：前端用 `member_ids` 筛出子图，交给 `POST /api/viz/render`
+（`chart_type=network`）渲染节点级视图。本端点不保存跨请求的父图状态。
+
+交互演示见 `demo/semantic_zoom.html`（`/demo/semantic_zoom.html`）：点击超节点
+展开、缩放跨过阈值自动展开、面包屑返回全局，`?expand=cluster_3` 可深链到某个簇。
 
 ---
 

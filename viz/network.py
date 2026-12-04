@@ -154,12 +154,18 @@ class NetworkNode:
 
 @dataclass(frozen=True, slots=True)
 class NetworkEdge:
-    """布局用的最小边。``source`` / ``target`` 必须是节点 ``id``。"""
+    """布局用的最小边。``source`` / ``target`` 必须是节点 ``id``。
+
+    ``weight`` 是**聚合视图**的原始边数（社区超边），普通边为 ``None``。
+    它只进 ``data["edges"]`` 供前端做线宽分档，不参与布局 —— 布局只看拓扑，
+    "这条线代表 12 条还是 1 条原始边"不影响节点该摆在哪。
+    """
 
     source: str
     target: str
     relation: str | None = None
     subtype: str | None = None
+    weight: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +302,13 @@ def coerce_edges(raw_edges: Sequence[Any]) -> list[NetworkEdge]:
         if relation is None:
             relation = _field(raw, "rel_type")
         subtype = _field(raw, "subtype")
+        raw_weight = _field(raw, "weight")
+        weight: float | None = None
+        if raw_weight is not None:
+            try:
+                weight = float(raw_weight)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"第 {index} 条边的 weight 不是数字：{raw_weight!r}") from exc
 
         edges.append(
             NetworkEdge(
@@ -303,6 +316,7 @@ def coerce_edges(raw_edges: Sequence[Any]) -> list[NetworkEdge]:
                 target=str(target),
                 relation=str(relation) if relation is not None else None,
                 subtype=str(subtype) if subtype is not None else None,
+                weight=weight,
             )
         )
     return edges
@@ -1728,6 +1742,9 @@ def build_network_spec(
                     "target": edge.target,
                     "relation": edge.relation,
                     "subtype": edge.subtype,
+                    # 聚合视图里是原始边数；普通边为 null（字段集保持稳定，
+                    # 调用方不必先判断键是否存在）。
+                    "weight": edge.weight,
                 }
                 for edge in renderable
             ],

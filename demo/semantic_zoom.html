@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PathwayPilot · 语义缩放（semantic zoom）</title>
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<style>
+  :root{
+    --brand:#6E1F57; --brand-hover:#581845; --brand-soft:#F7F0F5;
+    --text:#1A1D23; --text2:#3D4452; --muted:#6B7280;
+    --border:#D1D5DB; --border-soft:#EDE0E9; --bg:#F3F4F6; --card:#FFFFFF;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:Inter,"Source Sans 3",system-ui,-apple-system,"Segoe UI",sans-serif;
+    font-size:15px;line-height:1.6}
+  header{background:var(--brand);color:#fff;padding:16px 28px;display:flex;
+    align-items:baseline;gap:16px;flex-wrap:wrap}
+  header h1{margin:0;font-size:18px;font-weight:600}
+  header p{margin:0;font-size:13px;opacity:.85}
+  main{max-width:1440px;margin:18px auto 40px;padding:0 18px;
+    display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px}
+  .card h2{margin:0 0 6px;font-size:15px;font-weight:600}
+  .hint{margin:0 0 12px;font-size:12px;color:var(--muted)}
+  .toolbar{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px}
+  .toolbar label{font-size:12px;color:var(--text2)}
+  select,button{font-family:inherit;font-size:13px}
+  select{padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:#fff;
+    color:var(--text);margin-left:4px}
+  .btn{border-radius:6px;padding:7px 14px;border:1px solid transparent;cursor:pointer}
+  .btn.primary{background:var(--brand);color:#fff}
+  .btn.primary:hover{background:var(--brand-hover)}
+  .btn.ghost{background:#fff;color:var(--brand);border-color:var(--brand)}
+  .btn.ghost:hover{background:var(--brand-soft)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .switch{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);
+    cursor:pointer;user-select:none}
+  .switch input{accent-color:var(--brand)}
+  .crumbs{display:flex;align-items:center;gap:8px;font-size:13px;margin:2px 0 10px;
+    flex-wrap:wrap}
+  .crumbs button{border:0;background:none;color:var(--brand);cursor:pointer;padding:0;
+    font-size:13px;text-decoration:underline;text-underline-offset:3px}
+  .crumbs .sep{color:var(--muted)}
+  .crumbs .here{color:var(--text2);font-weight:600}
+  .banner{border:1px solid var(--border-soft);background:var(--brand-soft);
+    border-radius:8px;padding:9px 12px;font-size:12.5px;color:var(--text2);
+    display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+  .banner strong{color:var(--brand)}
+  .pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11.5px;
+    border:1px solid var(--border);background:#fff;color:var(--text2)}
+  .pill.warn{border-color:#E9C46A;background:#FDF6E3;color:#8A6D1F}
+  .pill.ok{border-color:#9BC4A8;background:#EEF7F0;color:#2F6B45}
+  #chart{width:100%;height:640px}
+  .stat-row{display:flex;justify-content:space-between;font-size:12.5px;
+    padding:5px 0;border-bottom:1px dashed var(--border-soft)}
+  .stat-row:last-child{border-bottom:0}
+  .stat-row span:first-child{color:var(--muted)}
+  .stat-row span:last-child{font-variant-numeric:tabular-nums}
+  .notes{font-size:12px;color:var(--muted);margin:10px 0 0;padding-left:16px}
+  .notes li{margin:3px 0}
+  .status{font-size:12px;color:var(--muted);min-height:18px;margin-top:8px}
+  .legend{display:flex;gap:14px;font-size:12px;color:var(--text2);margin-top:8px;
+    flex-wrap:wrap}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+  @media(max-width:980px){
+    main{grid-template-columns:1fr}
+    #chart{height:480px}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>PathwayPilot · 语义缩放</h1>
+  <p>远景看社区，近景看通路 —— 缩放级别决定显示粒度，信息密度保持恒定。</p>
+</header>
+
+<main>
+  <section class="card">
+    <div class="toolbar">
+      <label>图规模
+        <select id="sizeSel">
+          <option value="5000">5 000 通路（聚合）</option>
+          <option value="2000">2 000 通路（聚合）</option>
+          <option value="500">500 通路（小图直通）</option>
+        </select>
+      </label>
+      <label>社区数
+        <select id="commSel">
+          <option value="40">40</option>
+          <option value="20">20</option>
+          <option value="80">80</option>
+        </select>
+      </label>
+      <button id="loadBtn" class="btn primary">生成并渲染</button>
+      <button id="resetBtn" class="btn ghost" disabled>返回全局</button>
+      <label class="switch" title="缩放跨过阈值时，自动展开视口中心最近的社区">
+        <input type="checkbox" id="autoChk"> 缩放自动展开
+      </label>
+    </div>
+
+    <div id="crumbs" class="crumbs">
+      <span class="here">全局</span>
+    </div>
+
+    <div id="banner" class="banner">
+      <span>尚未渲染。点击「生成并渲染」。</span>
+    </div>
+
+    <div id="chart"></div>
+    <div class="legend">
+      <span><span class="dot" style="background:#6E1F57"></span>社区超节点（面积 = 平均相关性，服务端 salience 编码）</span>
+      <span><span class="dot" style="background:#B089A3"></span>超边（线宽 = 聚合的原始边数，三档分位）</span>
+      <span style="color:var(--muted)">点击超节点展开；hover 看成员数与平均相关性。</span>
+    </div>
+    <p id="status" class="status"></p>
+  </section>
+
+  <aside class="card">
+    <h2>这一屏到底画了什么</h2>
+    <p class="hint">服务端 <code>stats</code> 原样展示，不做四舍五入美化。</p>
+    <div id="stats"></div>
+
+    <h2 style="margin-top:16px">服务端提示</h2>
+    <ul id="notes" class="notes"><li>等待渲染。</li></ul>
+
+    <h2 style="margin-top:16px">为什么不是全画出来</h2>
+    <p class="hint" style="margin:0">
+      5 000 节点的力导向是 O(n²) 斥力 + O(E²) 交叉统计，实测 56 s，而且画出来是一团
+      毛球。这里先用 Louvain 检出社区，压成超节点再布局；展开某个社区时只对它的
+      成员子图重新布局（百来个节点，&lt; 0.6 s）。
+    </p>
+  </aside>
+</main>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------------------
+// 0. 状态
+// ---------------------------------------------------------------------------
+const state = {
+  level: "community",      // community | cluster
+  graph: null,             // { nodes, edges, communityOf: Map }
+  spec: null,              // 当前渲染的 VizSpec
+  clusters: [],            // 服务端返回的簇索引
+  expanded: null,          // 当前展开的簇
+  honest: null,            // 全局诚实性数字（展开后仍然显示）
+  busy: false,
+  autoExpandAt: 0,         // 防抖时间戳
+};
+
+const CHART = "chart";
+const $ = (id) => document.getElementById(id);
+const fmt = (value) => Number(value).toLocaleString("zh-CN");
+// 入场动画会让"展开"看起来像从那个点里长出来，但它不是功能的一部分：
+// 系统开启了「减少动态效果」或 URL 带 ?noanim=1 时直接落到最终视图。
+// （无 rAF 推进的环境——比如无头截图——否则会停在动画第一帧的窄窗口里。）
+const REDUCE_MOTION =
+  window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+  new URLSearchParams(location.search).get("noanim") === "1";
+
+// ---------------------------------------------------------------------------
+// 1. 合成图（确定性）：形状与 eval/gen_large_graph.py 同构
+//    前端造数据只为了演示语义缩放，不声称它是真实通路图。
+// ---------------------------------------------------------------------------
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function random() {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function buildSynthetic({ nodeCount = 5000, communityCount = 40, seed = 20261204 }) {
+  const rnd = mulberry32(seed);
+  const nodes = [];
+  const communityOf = new Map();
+  const base = Math.floor(nodeCount / communityCount);
+  const remainder = nodeCount % communityCount;
+
+  let index = 0;
+  for (let community = 0; community < communityCount; community += 1) {
+    const size = base + (community < remainder ? 1 : 0);
+    for (let i = 0; i < size; i += 1) {
+      const id = "n" + String(index).padStart(5, "0");
+      nodes.push({
+        id,
+        label: `C${String(community).padStart(2, "0")}-N${index}`,
+        kind: "pathway",
+        score: Number((1 - index / nodeCount).toFixed(6)),
+      });
+      communityOf.set(id, community);
+      index += 1;
+    }
+  }
+
+  // 社区内边：按密度随机连（确定性顺序：i 升序、j 升序）
+  const edges = [];
+  const seen = new Set();
+  const byCommunity = new Map();
+  for (const node of nodes) {
+    const community = communityOf.get(node.id);
+    if (!byCommunity.has(community)) byCommunity.set(community, []);
+    byCommunity.get(community).push(node.id);
+  }
+  const pushEdge = (source, target) => {
+    if (source === target) return;
+    const key = source < target ? source + "|" + target : target + "|" + source;
+    if (seen.has(key)) return;
+    seen.add(key);
+    edges.push({ source, target });
+  };
+  const density = 0.08;
+  for (const members of byCommunity.values()) {
+    for (let i = 0; i < members.length; i += 1) {
+      for (let j = i + 1; j < members.length; j += 1) {
+        if (rnd() < density) pushEdge(members[i], members[j]);
+      }
+    }
+  }
+  // 跨社区桥：每个节点 2% 概率连一条
+  for (const node of nodes) {
+    if (rnd() < 0.02) {
+      const target = nodes[Math.floor(rnd() * nodes.length)];
+      pushEdge(node.id, target.id);
+    }
+  }
+  return { nodes, edges, communityOf };
+}
+
+// ---------------------------------------------------------------------------
+// 2. 渲染：只从 spec.data.nodes / edges 构造 trace
+//    颜色、大小、透明度、标签取舍仍读服务端给的值（size/opacity/label_shown），
+//    这样"要不要显示标签"这类视觉决策不会因为前端换了一套而漂移。
+// ---------------------------------------------------------------------------
+const CLUSTER_COLOR = "#6E1F57";
+const COMMUNITY_PALETTE = [
+  "#6E1F57", "#8C4A73", "#A9718F", "#C496AB", "#5C3A50",
+  "#7A5C6E", "#96708A", "#B089A3", "#4E3243", "#8E6F84",
+];
+
+function edgeTrace(nodesById, edges, color, width) {
+  const xs = [];
+  const ys = [];
+  for (const edge of edges) {
+    const a = nodesById.get(edge.source);
+    const b = nodesById.get(edge.target);
+    if (!a || !b) continue;
+    xs.push(a.x, b.x, null);
+    ys.push(a.y, b.y, null);
+  }
+  return {
+    type: "scatter",
+    mode: "lines",
+    name: "relations",
+    x: xs,
+    y: ys,
+    line: { color, width },
+    hoverinfo: "skip",
+    showlegend: false,
+  };
+}
+
+// 聚合边的粗细表示"这条线背后有多少条原始边"。单条 trace 不能逐线设宽，
+// 所以按权重分位数切三档；没有 weight（展开后的普通边）就只画一档。
+function edgeTraces(nodesById, edges) {
+  const weighted = edges.filter((edge) => typeof edge.weight === "number" && edge.weight > 0);
+  if (!weighted.length) {
+    return [edgeTrace(nodesById, edges, "rgba(110,31,87,0.26)", 1.1)];
+  }
+  const weights = weighted.map((edge) => edge.weight).sort((a, b) => a - b);
+  const quantile = (p) => weights[Math.min(weights.length - 1, Math.floor(p * (weights.length - 1)))];
+  const low = quantile(0.33);
+  const high = quantile(0.66);
+  const buckets = [[], [], []];
+  for (const edge of weighted) {
+    const index = edge.weight <= low ? 0 : edge.weight <= high ? 1 : 2;
+    buckets[index].push(edge);
+  }
+  return [
+    edgeTrace(nodesById, buckets[0], "rgba(110,31,87,0.14)", 0.7),
+    edgeTrace(nodesById, buckets[1], "rgba(110,31,87,0.30)", 1.4),
+    edgeTrace(nodesById, buckets[2], "rgba(110,31,87,0.52)", 2.4),
+  ];
+}
+
+function shortLabel(node) {
+  // 服务端 label 形如「社区 12（125 节点）」；括号里的成员数在 hover 里已有，
+  // 标签只留「社区 12」，否则 95 个超节点上会糊成一片。
+  return String(node.label || node.id).replace(/（[^）]*）/g, "").trim();
+}
+
+function nodeTraces(nodesById, nodes, { clusterMode, clustersById }) {
+  const traces = [];
+  const groups = new Map();
+  for (const node of nodes) {
+    if (!groups.has(node.kind)) groups.set(node.kind, []);
+    groups.get(node.kind).push(node);
+  }
+  for (const [kind, members] of groups) {
+    members.sort((left, right) => (left.z_order - right.z_order) || left.id.localeCompare(right.id));
+    const isCluster = clusterMode;
+    const paletteIndex = (node) => {
+      const cluster = clustersById.get(node.id);
+      return cluster ? cluster.community % COMMUNITY_PALETTE.length : 0;
+    };
+    traces.push({
+      type: "scatter",
+      mode: "markers",
+      name: kind,
+      x: members.map((node) => node.x),
+      y: members.map((node) => node.y),
+      customdata: members.map((node) => node.id),
+      marker: {
+        color: isCluster
+          ? members.map((node) => COMMUNITY_PALETTE[paletteIndex(node)])
+          : CLUSTER_COLOR,
+        size: members.map((node) => node.size),
+        opacity: members.map((node) => node.opacity),
+        line: { color: "#FFFFFF", width: 1.2 },
+      },
+      text: members.map((node) => {
+        const cluster = clustersById.get(node.id);
+        const score = node.score === null || node.score === undefined
+          ? ""
+          : `<br>平均相关性 ${Number(node.score).toFixed(3)}`;
+        if (cluster) {
+          // 社区层只报"这是什么、多大、能点什么"，不报编号以外的假语义。
+          return `${shortLabel(node)}<br>${fmt(cluster.member_count)} 个通路 · 点击展开${score}`;
+        }
+        return `${node.label}${score}`;
+      }),
+      hovertemplate: "%{text}<extra></extra>",
+    });
+  }
+  const labelled = nodes.filter((node) => node.label_shown);
+  // 社区层不挂文字标签：95 个超节点里必然有十几个挤在同一片区域，「社区 12」
+  // 这种编号标签既放不下也读不出信息（编号本身没有语义），hover 里已经写明了
+  // 成员数与平均相关性。文字标签只在展开后的节点级视图出现 —— 那里是真实通路名。
+  if (labelled.length && !clusterMode) {
+    traces.push({
+      type: "scatter",
+      mode: "text",
+      name: "labels",
+      x: labelled.map((node) => node.x),
+      y: labelled.map((node) => node.y + 9),
+      text: labelled.map((node) => node.label),
+      customdata: labelled.map((node) => node.id),
+      textfont: { size: 10, color: "#3D4452" },
+      hoverinfo: "skip",
+      showlegend: false,
+    });
+  }
+  return traces;
+}
+
+function baseLayout(title) {
+  return {
+    title: { text: title, font: { size: 15, color: "#1A1D23" }, x: 0.01, xanchor: "left" },
+    paper_bgcolor: "rgba(0,0,0,0)",
+    plot_bgcolor: "rgba(0,0,0,0)",
+    font: { family: "Inter, system-ui, sans-serif", color: "#3D4452" },
+    margin: { l: 14, r: 14, t: 44, b: 14 },
+    xaxis: { visible: false, showgrid: false, zeroline: false },
+    yaxis: { visible: false, showgrid: false, zeroline: false, scaleanchor: "x", scaleratio: 1 },
+    hovermode: "closest",
+    showlegend: false,
+    dragmode: "pan",
+    transition: { duration: 260, easing: "cubic-in-out" },
+  };
+}
+
+function bboxOf(nodes, padRatio = 0.08) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const node of nodes) {
+    minX = Math.min(minX, node.x);
+    maxX = Math.max(maxX, node.x);
+    minY = Math.min(minY, node.y);
+    maxY = Math.max(maxY, node.y);
+  }
+  if (!Number.isFinite(minX)) return { x: [-100, 100], y: [-100, 100] };
+  const padX = Math.max(24, (maxX - minX) * padRatio);
+  const padY = Math.max(24, (maxY - minY) * padRatio);
+  return { x: [minX - padX, maxX + padX], y: [minY - padY, maxY + padY] };
+}
+
+// ---------------------------------------------------------------------------
+// 3. 数据请求
+// ---------------------------------------------------------------------------
+async function fetchLargeGraph(graph) {
+  const response = await fetch("/api/viz/large-graph", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      nodes: graph.nodes,
+      edges: graph.edges,
+      max_nodes: 150,
+      max_edges: 450,
+      zoom: "community",
+      title: "通路全景（社区视图）",
+    }),
+  });
+  const body = await response.json();
+  if (!response.ok || !body.success) {
+    throw new Error(body.error ? body.error.message : JSON.stringify(body));
+  }
+  return body.data;
+}
+
+async function fetchClusterSpec(cluster, graph) {
+  const members = new Set(cluster.member_ids);
+  const nodes = graph.nodes.filter((node) => members.has(node.id));
+  const edges = graph.edges.filter(
+    (edge) => members.has(edge.source) && members.has(edge.target)
+  );
+  const response = await fetch("/api/viz/render", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chart_type: "network",
+      mode: "2d",
+      title: `${cluster.label} · 展开`,
+      data: { nodes, edges },
+      encoding: { layout: "force", iterations: 120, label_top_n: 24 },
+    }),
+  });
+  const body = await response.json();
+  if (!response.ok || !body.success) {
+    throw new Error(body.error ? body.error.message : JSON.stringify(body));
+  }
+  return { spec: body.data, memberCount: nodes.length, edgeCount: edges.length };
+}
+
+// ---------------------------------------------------------------------------
+// 4. 层级切换
+// ---------------------------------------------------------------------------
+function clusterIndex(clusters) {
+  return new Map(clusters.map((cluster) => [cluster.id, cluster]));
+}
+
+function renderCommunity() {
+  const spec = state.spec;
+  const nodes = spec.data.nodes;
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const clustersById = clusterIndex(state.clusters);
+  const traces = [
+    ...edgeTraces(nodesById, spec.data.edges),
+    ...nodeTraces(nodesById, nodes, { clusterMode: true, clustersById }),
+  ];
+  const layout = Object.assign(baseLayout(spec.encoding.title || "通路全景（社区视图）"), {
+    xaxis: Object.assign(baseLayout("").xaxis, { autorange: true }),
+    yaxis: Object.assign(baseLayout("").yaxis, { autorange: true }),
+  });
+  Plotly.react(CHART, traces, layout, { responsive: true, displaylogo: false });
+  state.level = "community";
+  state.expanded = null;
+  $("resetBtn").disabled = true;
+  updateChrome();
+}
+
+function renderCluster(spec, cluster, animateFrom) {
+  const nodes = spec.data.nodes;
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const traces = [
+    ...edgeTraces(nodesById, spec.data.edges),
+    ...nodeTraces(nodesById, nodes, { clusterMode: false, clustersById: new Map() }),
+  ];
+  const box = bboxOf(nodes);
+  const layout = Object.assign(baseLayout(spec.encoding.title || cluster.label), {
+    xaxis: Object.assign(baseLayout("").xaxis, { range: box.x }),
+    yaxis: Object.assign(baseLayout("").yaxis, { range: box.y }),
+  });
+  Plotly.react(CHART, traces, layout, { responsive: true, displaylogo: false });
+
+  if (animateFrom && !REDUCE_MOTION) {
+    // 先落在锚点附近的窄窗口，再动画到子图包围盒 —— 视觉上是"从那个点里长出来"。
+    // 子图与父图各自独立布局，坐标系不同，所以这里只能做"从放大态退出"，
+    // 不能直接把父图 range 套上去（那会把用户带到子图外面）。
+    const centerX = (box.x[0] + box.x[1]) / 2;
+    const centerY = (box.y[0] + box.y[1]) / 2;
+    const narrowX = [(box.x[0] - centerX) * 0.18 + centerX, (box.x[1] - centerX) * 0.18 + centerX];
+    const narrowY = [(box.y[0] - centerY) * 0.18 + centerY, (box.y[1] - centerY) * 0.18 + centerY];
+    Plotly.relayout(CHART, { "xaxis.range": narrowX, "yaxis.range": narrowY });
+    requestAnimationFrame(() => {
+      Plotly.relayout(
+        CHART,
+        { "xaxis.range": box.x, "yaxis.range": box.y },
+        { transition: { duration: 420, easing: "cubic-in-out" } }
+      );
+    });
+    // 兜底：标签页切后台、无 rAF 推进等情况下动画可能停在中间态，
+    // 700ms 后无条件落到最终范围（动画本身 420ms，正常不会看到二次跳动）。
+    window.setTimeout(() => {
+      if (state.level === "cluster") {
+        Plotly.relayout(CHART, { "xaxis.range": box.x, "yaxis.range": box.y });
+      }
+    }, 700);
+  }
+  state.level = "cluster";
+  state.expanded = cluster;
+  $("resetBtn").disabled = false;
+  updateChrome();
+}
+
+async function expandCluster(clusterId) {
+  if (state.busy || state.level === "cluster") return;
+  const cluster = state.clusters.find((item) => item.id === clusterId);
+  if (!cluster) return;
+  state.busy = true;
+  $("status").textContent = `展开 ${cluster.label}：${fmt(cluster.member_count)} 个通路…`;
+  try {
+    const result = await fetchClusterSpec(cluster, state.graph);
+    renderCluster(result.spec, cluster, true);
+    renderNotes(result.spec.warnings);
+    $("status").textContent =
+      `已展开 ${cluster.label}：${fmt(result.memberCount)} 个通路 / ${fmt(result.edgeCount)} 条边。` +
+      `全图共 ${fmt(state.honest.n_total)} 个通路，当前不是全量视图。`;
+    const quality = result.spec.stats.quality_status;
+    if (quality && quality !== "ok") {
+      $("status").textContent +=
+        ` 布局质量门 ${quality}：邻域保持率偏低 —— 社区内部关系稠密，` +
+        "二维平面上放不下全部邻接关系，图上相邻不等于有连边。";
+    }
+    renderStats(result.spec.stats, "cluster");
+  } catch (error) {
+    $("status").textContent = "展开失败：" + error.message;
+  } finally {
+    state.busy = false;
+  }
+}
+
+function backToGlobal() {
+  if (!state.spec) return;
+  renderCommunity();
+  renderStats(state.spec.stats, "community");
+  $("status").textContent = "已回到社区视图（聚合层）。";
+}
+
+// ---------------------------------------------------------------------------
+// 5. 面包屑 / 横幅 / 侧栏
+// ---------------------------------------------------------------------------
+function updateChrome() {
+  const crumbs = $("crumbs");
+  const banner = $("banner");
+  crumbs.innerHTML = "";
+  const globalBtn = document.createElement("button");
+  globalBtn.type = "button";
+  globalBtn.textContent = "全局";
+  globalBtn.addEventListener("click", backToGlobal);
+  if (state.level === "community") {
+    const here = document.createElement("span");
+    here.className = "here";
+    here.textContent = "全局";
+    crumbs.appendChild(here);
+  } else {
+    crumbs.appendChild(globalBtn);
+    const sep = document.createElement("span");
+    sep.className = "sep";
+    sep.textContent = "›";
+    const here = document.createElement("span");
+    here.className = "here";
+    here.textContent = state.expanded ? state.expanded.label : "";
+    crumbs.append(sep, here);
+  }
+
+  if (!state.honest) return;
+  const honest = state.honest;
+  const pill = honest.aggregation_applied
+    ? '<span class="pill warn">聚合视图</span>'
+    : '<span class="pill ok">全量视图</span>';
+  if (state.level === "community") {
+    banner.innerHTML =
+      `${pill}<span>全局 <strong>${fmt(honest.n_total)}</strong> 个通路 / ` +
+      `${fmt(honest.n_edge_total)} 条关系 → 当前画的是 ` +
+      `<strong>${fmt(honest.n_shown)}</strong> 个超节点 / ${fmt(honest.n_edge_shown)} 条超边` +
+      `（检出的社区数 ${fmt(honest.cluster_count)}）</span>`;
+  } else {
+    banner.innerHTML =
+      `<span class="pill">展开一层</span><span>当前显示 <strong>` +
+      `${fmt(state.expanded.member_count)}</strong> 个通路（占全图 ` +
+      `${(state.expanded.member_count / honest.n_total * 100).toFixed(1)}%）· ` +
+      `返回「全局」可回到社区视图</span>`;
+  }
+}
+
+function renderStats(current, level) {
+  // 展开后当前层的 stats 来自 build_network_spec（只有 node_count/edge_count），
+  // 全局的 n_total 等来自社区层 —— 两个来源必须都显示，否则侧栏会变成
+  // 「NaN / undefined」，而"你只看了 1.2%"这件事恰恰是最该说清的。
+  const honest = state.honest || {};
+  const pick = (a, b) => (a === undefined || a === null ? b : a);
+  const rows = [
+    ["层级", level === "community" ? "社区（聚合）" : "通路（节点，已展开一层）"],
+    ["全图节点 n_total", fmt(pick(honest.n_total, current.n_total))],
+    ["当前画出节点", fmt(pick(level === "community" ? current.n_shown : current.node_count, 0))],
+    ["全图边 n_edge_total", fmt(pick(honest.n_edge_total, current.n_edge_total))],
+    ["当前画出边", fmt(pick(level === "community" ? current.n_edge_shown : current.edge_count, 0))],
+    ["检出社区 cluster_count", fmt(pick(honest.cluster_count, current.cluster_count))],
+    ["是否聚合 aggregation_applied", String(pick(current.aggregation_applied, "—（已展开一层）"))],
+    [
+      "质量门",
+      `${pick(current.quality_status, "—")}（severity ${pick(current.quality_severity, "—")}）`,
+    ],
+    [
+      "邻域保持率",
+      current.neighborhood_preservation === null || current.neighborhood_preservation === undefined
+        ? "—"
+        : Number(current.neighborhood_preservation).toFixed(2),
+    ],
+    ["stress", current.stress === null || current.stress === undefined ? "—" : Number(current.stress).toFixed(2)],
+  ];
+  $("stats").innerHTML = rows
+    .map(([key, value]) => `<div class="stat-row"><span>${key}</span><span>${value}</span></div>`)
+    .join("");
+}
+
+function renderNotes(warnings) {
+  const notes = $("notes");
+  notes.innerHTML = "";
+  if (!warnings || !warnings.length) {
+    notes.innerHTML = "<li>服务端没有给出警告。</li>";
+    return;
+  }
+  for (const warning of warnings) {
+    const item = document.createElement("li");
+    item.textContent = warning;
+    notes.appendChild(item);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 6. 事件
+// ---------------------------------------------------------------------------
+function attachInteractions() {
+  const chart = $(CHART);
+  chart.removeAllListeners("plotly_click");
+  chart.removeAllListeners("plotly_relayout");
+  chart.on("plotly_click", (event) => {
+    if (state.level !== "community") return;
+    const point = event.points && event.points[0];
+    if (!point || !point.customdata) return;
+    expandCluster(point.customdata);
+  });
+  chart.on("plotly_relayout", (event) => {
+    if (!$("autoChk").checked || state.level !== "community" || state.busy) return;
+    // Plotly 两种写法都可能出现：扁平键 `xaxis.range[0]`（用户拖拽/缩放时），
+    // 或数组 `xaxis.range: [a, b]`（脚本调用 Plotly.relayout 时）。
+    const raw = event["xaxis.range"];
+    const x0 = event["xaxis.range[0]"] !== undefined ? event["xaxis.range[0]"] : raw && raw[0];
+    const x1 = event["xaxis.range[1]"] !== undefined ? event["xaxis.range[1]"] : raw && raw[1];
+    if (!Number.isFinite(x0) || !Number.isFinite(x1)) return;
+    const span = x1 - x0;
+    if (span <= 0 || span > 960 * 0.28) return; // 960 = 服务端画布宽度
+    const now = Date.now();
+    if (now - state.autoExpandAt < 900) return;
+    state.autoExpandAt = now;
+    const center = (x0 + x1) / 2;
+    let nearest = null;
+    let best = Infinity;
+    for (const cluster of state.clusters) {
+      const distance = Math.abs(cluster.x - center);
+      if (distance < best) {
+        best = distance;
+        nearest = cluster;
+      }
+    }
+    if (nearest && best < span) expandCluster(nearest.id);
+  });
+}
+
+async function load() {
+  if (state.busy) return;
+  state.busy = true;
+  $("loadBtn").disabled = true;
+  const params = new URLSearchParams(location.search);
+  if (params.get("auto") === "1") $("autoChk").checked = true;
+  let pendingExpand = params.get("expand");
+  $("status").textContent = "生成合成图…";
+  try {
+    const nodeCount = Number($("sizeSel").value);
+    const communityCount = Number($("commSel").value);
+    state.graph = buildSynthetic({ nodeCount, communityCount });
+    $("status").textContent =
+      `合成图就绪：${fmt(state.graph.nodes.length)} 节点 / ${fmt(state.graph.edges.length)} 边；` +
+      "请求服务端聚合…";
+    const data = await fetchLargeGraph(state.graph);
+    state.spec = data.spec;
+    state.clusters = data.clusters;
+    state.honest = data.spec.stats;
+    renderCommunity();
+    renderStats(data.spec.stats, "community");
+    renderNotes(data.spec.warnings);
+    attachInteractions();
+    const stats = data.spec.stats;
+    $("status").textContent = stats.aggregation_applied
+      ? `聚合完成：${fmt(stats.n_total)} 个节点 → ${fmt(stats.n_shown)} 个社区（${state.clusters.length} 个可展开）。点击超节点或放大到 28% 以下查看个体。`
+      : `小图直通：${fmt(stats.n_total)} 个节点全部画出，没有可展开的社区层。`;
+  } catch (error) {
+    $("status").textContent = "渲染失败：" + error.message;
+  } finally {
+    state.busy = false;
+    $("loadBtn").disabled = false;
+    // 深链：?expand=cluster_3 直接展开某个社区（可分享"我看到的这一簇"）。
+    if (pendingExpand && state.clusters.some((item) => item.id === pendingExpand)) {
+      const target = pendingExpand;
+      pendingExpand = null;
+      expandCluster(target);
+    }
+  }
+}
+
+$("loadBtn").addEventListener("click", load);
+$("resetBtn").addEventListener("click", backToGlobal);
+
+// 首屏自动加载，省一次点击（失败时状态栏会写明原因）
+load();
+</script>
+</body>
+</html>

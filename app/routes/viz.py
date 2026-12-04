@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.db import get_db
@@ -16,8 +17,10 @@ from app.deps import get_search_service
 from app.deps import layout_cache as get_layout_cache
 from app.routes.viz_docs import (
     CHARTS_DESC,
+    LARGE_GRAPH_DESC,
     NETWORK_DESC,
     OK_CHARTS,
+    OK_LARGE_GRAPH,
     OK_NETWORK,
     OK_RENDER,
     OK_SEARCH_GRAPH,
@@ -31,6 +34,11 @@ from repositories.topology_repository import PathwayTopologyRepository
 from search_service import SearchService
 from utils.response import success
 from viz.capabilities import RenderChartParams, execute_capability, list_charts
+from viz.large_graph import (
+    DEFAULT_MAX_EDGES,
+    DEFAULT_MAX_NODES,
+    build_large_graph_layers,
+)
 from viz.mmr import MMRSelection, relevance_order, select_diverse, topk_summary
 from viz.network import LayoutMode, LayoutTrace, build_network_spec
 from viz.retrieval_graph import (
@@ -45,6 +53,71 @@ __all__ = ["router"]
 router = APIRouter(prefix="/api/viz")
 
 SearchDep = Annotated[SearchService, Depends(get_search_service)]
+
+#: 单次请求的规模硬上限。5k 节点 / 30k 边（P3 基准图的量级）已是浏览器一次
+#: 序列化全量图的现实极限；再大的图就不该每次 POST 全量，而应先在服务端建图
+#: 并返回 graph_id —— 那是另一套状态管理，不在本端点范围内。
+_MAX_LARGE_NODES = 20_000
+_MAX_LARGE_EDGES = 200_000
+
+
+class LargeGraphParams(BaseModel):
+    """语义缩放第一层：把大图聚合成社区视图（§4.3）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nodes: list[dict[str, Any]] = Field(
+        min_length=1,
+        max_length=_MAX_LARGE_NODES,
+        description="节点数组，每项至少含 `id`，可选 `label` / `score` / `genes`。",
+        examples=[[{"id": "n00001", "label": "Apoptosis", "score": 0.92}]],
+    )
+    edges: list[dict[str, Any]] = Field(
+        default_factory=list,
+        max_length=_MAX_LARGE_EDGES,
+        description="边数组，每项含 `source` / `target`，可选 `weight`（默认 1）。",
+        examples=[[{"source": "n00001", "target": "n00002", "weight": 3.0}]],
+    )
+    max_nodes: int = Field(
+        default=DEFAULT_MAX_NODES,
+        ge=1,
+        le=1000,
+        description="超节点数上限（社区数超过它时，小社区并入「其他社区」）。",
+        examples=[150],
+    )
+    max_edges: int = Field(
+        default=DEFAULT_MAX_EDGES,
+        ge=0,
+        le=20_000,
+        description="LOD 保留的边数上限，按权重降序截断。",
+        examples=[450],
+    )
+    zoom: Literal["community", "node"] = Field(
+        default="community",
+        description=(
+            "`community` 聚合为超节点并返回 clusters；`node` 不聚合，"
+            "仅对密集边做 LOD（此时 clusters 为空）。"
+        ),
+        examples=["community"],
+    )
+    bundle: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "边捆绑强度，只在 `zoom=node` 时生效（社区视图里的超边本身已是"
+            "「一束原始边」，再捆绑没有信息增益）。"
+        ),
+        examples=[0.45],
+    )
+    title: str | None = Field(default=None, description="图表标题。", examples=["通路全景"])
+    iterations: int = Field(
+        default=120,
+        ge=10,
+        le=500,
+        description="超图力导向的迭代上限。",
+        examples=[120],
+    )
 
 
 @router.get(
@@ -375,6 +448,51 @@ def search_graph_endpoint(
         pool=pool_size,
         hits=len(hits),
         selected=len(chosen),
+    )
+
+
+@router.post(
+    "/large-graph",
+    tags=[VIZ_TAG],
+    summary="大规模图聚合成社区视图（语义缩放第一层 + 簇索引）",
+    response_description="渲染成功，data.spec 为社区视图 VizSpec，data.clusters 为可展开簇",
+    description=LARGE_GRAPH_DESC,
+    responses={**OK_LARGE_GRAPH},
+)
+def large_graph_endpoint(payload: LargeGraphParams) -> Any:
+    """聚合 + 布局 + 簇索引一次返回；展开某个簇由前端调 `/api/viz/render`。
+
+    不做"展开后服务端记住父图"的状态：那需要图缓存、过期与多 worker 一致性，
+    而语义缩放真正需要的只是"父图坐标"，已经随 clusters 返回了。
+    """
+    try:
+        default_title = "大规模图社区视图" if payload.zoom == "community" else "大规模图节点视图"
+        spec, clusters = build_large_graph_layers(
+            payload.nodes,
+            payload.edges,
+            max_nodes=payload.max_nodes,
+            max_edges=payload.max_edges,
+            zoom=payload.zoom,
+            title=payload.title or default_title,
+            iterations=payload.iterations,
+            bundle=payload.bundle,
+        )
+    except ServiceError:
+        raise
+    except ValueError as exc:
+        raise ValidationError(
+            str(exc), detail={"hint": "检查 nodes/edges 的字段与 max_nodes/max_edges 取值范围"}
+        ) from exc
+    except Exception as exc:  # pragma: no cover - 兜底为 500 信封
+        raise ServiceError(f"large graph render failed: {exc}") from exc
+
+    return success(
+        {"spec": spec, "clusters": clusters},
+        "aggregated",
+        n_total=spec.stats.get("n_total"),
+        n_shown=spec.stats.get("n_shown"),
+        cluster_count=spec.stats.get("cluster_count"),
+        expandable=len(clusters),
     )
 
 

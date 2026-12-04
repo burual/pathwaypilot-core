@@ -14,9 +14,11 @@ from viz.spec import VizSpec
 __all__ = [
     "CHARTS_DESC",
     "EXECUTE_DESC",
+    "LARGE_GRAPH_DESC",
     "NETWORK_DESC",
     "OK_CHARTS",
     "OK_EXECUTE",
+    "OK_LARGE_GRAPH",
     "OK_NETWORK",
     "OK_PROMPT",
     "OK_RENDER",
@@ -342,6 +344,89 @@ OK_SEARCH_GRAPH: dict[int | str, dict[str, Any]] = {
     }
 }
 
+_EX_LARGE_GRAPH: dict[str, Any] = {
+    "success": True,
+    "message": "aggregated",
+    "data": {
+        "spec": {
+            "chart_type": "network",
+            "mode": "2d",
+            "data": {
+                "nodes": [
+                    {
+                        "id": "cluster_0",
+                        "label": "社区 0（62 节点）",
+                        "kind": "cluster",
+                        "x": 462.1,
+                        "y": 215.3,
+                        "degree": 7,
+                        "score": 0.93,
+                        "size": 20.4,
+                        "opacity": 1.0,
+                        "z_order": 5,
+                        "label_shown": True,
+                    }
+                ],
+                "edges": [
+                    {
+                        "source": "cluster_0",
+                        "target": "cluster_3",
+                        "relation": "aggregate",
+                        "subtype": "40 条原始边",
+                        "weight": 40.0,
+                    }
+                ],
+                "traces": [],
+            },
+            "encoding": {
+                "x": "x",
+                "y": "y",
+                "label": "label",
+                "group": "kind",
+                "title": "通路全景（社区视图）",
+            },
+            "stats": {
+                "n_total": 5000,
+                "n_shown": 95,
+                "n_edge_total": 29636,
+                "n_edge_shown": 450,
+                "cluster_count": 95,
+                "aggregation_applied": True,
+                "zoom_level": "community",
+            },
+            "warnings": [
+                "已把 5000 个节点聚合成 95 个社区视图（原始 29636 条边，显示 450 条）；"
+                "这是聚合后的概览，不是全部节点。放大到 node 级别可看个体。"
+            ],
+        },
+        "clusters": [
+            {
+                "id": "cluster_0",
+                "community": 0,
+                "label": "社区 0（62 节点）",
+                "member_count": 62,
+                "member_ids": ["n00000", "n00001"],
+                "x": 462.1,
+                "y": 215.3,
+            }
+        ],
+    },
+    "meta": {"n_total": 5000, "n_shown": 95, "cluster_count": 95, "expandable": 95},
+    "error": None,
+}
+
+OK_LARGE_GRAPH: dict[int | str, dict[str, Any]] = {
+    200: {
+        "model": ApiEnvelope[Any],
+        "description": (
+            "渲染成功，data.spec 为社区视图 VizSpec，data.clusters 为可展开簇索引"
+            "（id / member_ids / x / y）；spec.stats 含 n_total / n_shown / "
+            "cluster_count / aggregation_applied / zoom_level 五个诚实性字段"
+        ),
+        "content": {"application/json": {"example": _EX_LARGE_GRAPH}},
+    }
+}
+
 OK_TOOLS: dict[int | str, dict[str, Any]] = {
     200: {
         "model": ApiEnvelope[Any],
@@ -590,6 +675,47 @@ curl -s 'http://localhost:8000/api/viz/search-graph?q=apoptosis&stable=false'
 ```
 
 检索无命中返回 `404 NOT_FOUND`（没有可画的图，不是空数组）；参数越界返回 `422`。
+"""
+
+LARGE_GRAPH_DESC = """
+把大规模图渲染成**社区视图**，并同时返回可展开的簇索引 —— 这是前端语义缩放
+（semantic zoom，§4.3）的服务端一半。
+
+**为什么需要它**
+
+5k 节点的力导向是 O(n²) 斥力 + O(E²) 交叉统计，直接渲染会卡死（实测 56s），
+而且画出来是一团毛球，慢只是症状。这里先用 Louvain 做社区检测，压成
+≤ `max_nodes` 个超节点，再交给 `build_network_spec`（P1 的相关性守恒、质量门、
+稳定性全部复用，不分叉）。
+
+**诚实性契约**
+
+`data.spec.stats` 必须回传 `n_total`（真实节点数）、`n_shown`（画了多少）、
+`cluster_count`、`aggregation_applied`、`zoom_level`，并在 `warnings` 里明说
+"这是聚合视图"。让人以为"5k 个点都画出来了"比画得慢更糟。
+
+**两层结构**
+
+`data.clusters[]` 是展开入口，每个元素：
+
+| 字段 | 含义 |
+|---|---|
+| `id` | 与 `spec.data.nodes` 里的超节点 id 同源（`cluster_{c}`） |
+| `community` | 社区编号（`-1` 为"其他社区"残差组） |
+| `member_ids` | 成员节点 id（前端已持有全量图，自行筛子图） |
+| `x` / `y` | 超节点在父图坐标系里的像素位置 —— 展开动画的起点 |
+
+`zoom="node"` 或小图直通时 `clusters` 为空：没有聚合就没有第二层。
+
+```bash
+curl -s -X POST http://localhost:8000/api/viz/large-graph \\
+  -H 'Content-Type: application/json' \\
+  -d '{"nodes":[{"id":"n1","score":0.9}],"edges":[{"source":"n1","target":"n2"}],
+       "max_nodes":150,"max_edges":450}'
+```
+
+展开某个簇由前端把 `member_ids` 对应的子图交给 `POST /api/viz/render`
+（`chart_type=network`）渲染；本端点不做展开，避免服务端保存跨请求状态。
 """
 
 TOOLS_DESC = """
