@@ -424,7 +424,11 @@ def test_invalid_on_bad_layout_is_rejected() -> None:
 # 重排
 # --------------------------------------------------------------------------- #
 def _crossing_bowtie() -> tuple[list[NetworkNode], list[NetworkEdge]]:
-    """种子坐标恰好让两条边交叉（蝴蝶结）。"""
+    """种子坐标恰好让两条边交叉（蝴蝶结）。
+
+    ⚠️ 只用于「显式 seed 不被覆盖」这类与交叉密度无关的用例。质量门对边数 < 8
+    的图不判交叉，所以它**不会**触发重排 —— 想测重排请用 :func:`_crossing_ladder`。
+    """
     nodes = [
         NetworkNode(id="a", label="a", x=0.0, y=0.0),
         NetworkNode(id="b", label="b", x=100.0, y=100.0),
@@ -435,8 +439,19 @@ def _crossing_bowtie() -> tuple[list[NetworkNode], list[NetworkEdge]]:
     return nodes, edges
 
 
+def _crossing_ladder() -> tuple[list[NetworkNode], list[NetworkEdge]]:
+    """8 节点 / 8 边，种子坐标下 4 条对角边两两相交（实测 500 交叉 / 千对）。"""
+    nodes: list[NetworkNode] = []
+    for index in range(4):
+        nodes.append(NetworkNode(id=f"p{index}", label=f"P{index}", x=100.0 * index, y=100.0))
+        nodes.append(NetworkNode(id=f"q{index}", label=f"Q{index}", x=100.0 * index, y=0.0))
+    edges = [NetworkEdge(f"p{index}", f"q{3 - index}") for index in range(4)]
+    edges += [NetworkEdge(f"p{index}", f"q{index}") for index in range(4)]
+    return nodes, edges
+
+
 def test_auto_repairs_a_crossing_seed_layout() -> None:
-    nodes, edges = _crossing_bowtie()
+    nodes, edges = _crossing_ladder()
 
     spec = build_network_spec(nodes, edges, layout="auto")
 

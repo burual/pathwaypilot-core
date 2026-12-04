@@ -559,17 +559,17 @@ curl -s 'http://localhost:8000/api/viz/network/hsa04115?layout=auto&iterations=1
       ]
     },
     "encoding": {"x": "x", "y": "y", "label": "label", "layout": "auto", "layout_used": "force"},
-    "stats": {"node_count": 74, "edge_count": 69, "stress": 0.36,
-              "stress_coverage": 0.82, "neighborhood_preservation": 0.16,
-              "crossings_per_1k_pairs": 4.5, "components": 22,
+    "stats": {"node_count": 74, "edge_count": 69, "stress": 0.39,
+              "stress_coverage": 0.84, "neighborhood_preservation": 0.24,
+              "crossings_per_1k_pairs": 1.6, "components": 13,
               "layout_used": "force", "source": "kgml",
-              "quality_status": "unresolved", "quality_severity": 0.87,
+              "quality_status": "unresolved", "quality_severity": 0.25,
               "quality_issues": [
                 {"code": "neighborhood_low", "layer": "layout", "metric": "neighborhood_preservation",
-                 "value": 0.16, "threshold": 0.3, "excess": 0.875}
+                 "value": 0.24, "threshold": 0.3, "excess": 0.25}
               ]},
-    "warnings": ["图含 22 个连通分量，孤立子网络会被引力挤到边缘。",
-                 "布局近邻与图上近邻的重合率偏低（16%），画面上挨着的节点在图里未必相连。"]
+    "warnings": ["图含 13 个连通分量；其中 12 个极小碎片已排到主图右侧，它们与主体之间没有边。",
+                 "布局近邻与图上近邻的重合率偏低（24%），画面上挨着的节点在图里未必相连。"]
   },
   "message": "rendered",
   "meta": {},
@@ -587,6 +587,21 @@ curl -s 'http://localhost:8000/api/viz/network/hsa04115?layout=auto&iterations=1
   `encoding.x = "relevance (r)"`。此时 `stats` 仍保留全部网络图诊断字段
   （`quality_*` / `stress*` / `salience_*`，后者为 `not_applicable`），调用方不必按图型分支。
   **有边但画得差不会降级** —— 换条形图会丢掉拓扑。
+
+**不连通图的碎片会被归位，而不是靠斥力决定位置**
+
+力导向的斥力是全局的，而连通分量内部没有跨分量的边：孤立点与两三个点的碎片
+因此没有引力把自己拉回来，停在哪里完全由斥力平衡决定（实测「20 节点链 + 3 个
+孤立点」时它们散落在画布各处的空白里）。现在的做法是在布局结束后，把**极小
+碎片**（≤ 3 个节点，或 ≤ 总节点数的 2%）按规模降序竖排到主图右侧，间距取主图
+尺寸的 6%。这样它们读起来像一块「未连接项」，而不是掉队的节点。
+
+* 种子布局（`layout=seed`，KGML 官方坐标）**不参与归位** —— 保真优先；
+* 增量布局每次都会重新归位，两次结果一致，不会出现「刷新一下就跳」；
+* 归位后若仍与其他节点过近，防重叠松弛会再微调几个像素。
+
+对应地，`warnings` 里的文案会写明「其中 N 个极小碎片已排到主图右侧」，
+不再说「被引力挤到边缘」（那个现象已经不存在了）。
 
 大模型侧对应能力：`render_network`（直接传 `nodes` / `edges`），
 或 `render_chart(chart_type="network")`。

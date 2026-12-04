@@ -165,8 +165,43 @@ def test_dangling_edges_and_self_loops_are_dropped() -> None:
     assert len(spec.data["edges"]) == 1
 
 
+def _crossing_ladder() -> tuple[list[NetworkNode], list[NetworkEdge]]:
+    """8 节点 / 8 边：种子坐标让 4 条对角边与 4 条平行边大量交叉。
+
+    为什么不用更小的蝴蝶结图：质量门对**边数 < 8** 的图不判交叉密度
+    （见 `viz/quality.py`：六条边以内用户一眼看得完，没有追踪负担）。旧的
+    2 边用例其实是被「邻域保持率恒为 0」这个度量缺陷触发的 —— 那个缺陷修掉
+    之后它就不再红了，说明它测的从来不是交叉。
+    """
+    nodes: list[NetworkNode] = []
+    for index in range(4):
+        nodes.append(NetworkNode(id=f"p{index}", label=f"P{index}", x=100.0 * index, y=100.0))
+        nodes.append(NetworkNode(id=f"q{index}", label=f"Q{index}", x=100.0 * index, y=0.0))
+    edges = [NetworkEdge(f"p{index}", f"q{3 - index}") for index in range(4)]  # 对角：两两交叉
+    edges += [NetworkEdge(f"p{index}", f"q{index}") for index in range(4)]  # 竖线：不交叉
+    return nodes, edges
+
+
 def test_auto_switches_to_force_when_seed_layout_crosses() -> None:
-    # Arrange：两个分量各自成边，种子坐标恰好让两条边交叉（蝴蝶结）
+    # Arrange：种子坐标下对角线两两相交（实测 500 交叉 / 千对，阈值 150）
+    nodes, edges = _crossing_ladder()
+
+    # Act
+    spec = build_network_spec(nodes, edges, layout=LayoutMode.AUTO)
+
+    # Assert
+    assert spec.stats["layout"] == "auto"
+    assert spec.stats["layout_used"] == "force"
+    assert any("力导向" in warning for warning in spec.warnings)
+
+
+def test_small_multi_component_graph_keeps_seed_layout() -> None:
+    """边数不足 8 时不判交叉，也就不该为了"交叉"去重排。
+
+    这是上一条测试的反面：2 条边的蝴蝶结确实有交叉，但按设计不构成负担。
+    修复前这条会失败 —— 因为邻域保持率把**另一个分量**的节点也算成了"布局
+    近邻"，结果恒为 0，任何多分量小图都会被误判成布局很差。
+    """
     nodes = [
         NetworkNode(id="a", label="a", x=0.0, y=0.0),
         NetworkNode(id="b", label="b", x=100.0, y=100.0),
@@ -175,13 +210,10 @@ def test_auto_switches_to_force_when_seed_layout_crosses() -> None:
     ]
     edges = [NetworkEdge("a", "b"), NetworkEdge("c", "d")]
 
-    # Act
     spec = build_network_spec(nodes, edges, layout=LayoutMode.AUTO)
 
-    # Assert：种子交叉 1/1 对，auto 应改用力导向
-    assert spec.stats["layout"] == "auto"
-    assert spec.stats["layout_used"] == "force"
-    assert any("力导向" in warning for warning in spec.warnings)
+    assert spec.stats["layout_used"] == "seed"
+    assert spec.stats["quality_status"] == "ok"
 
 
 def test_seed_layout_can_be_forced_for_canonical_diagram() -> None:

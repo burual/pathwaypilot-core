@@ -392,6 +392,8 @@ def layout_network(
         warnings.append("请求了 seed 布局，但节点缺少完整坐标，已回退为力导向布局。")
 
     effective = 0
+    #: 归位到主图旁的碎片分量数。种子布局（官方坐标）不归位，保持 0。
+    packed_satellites = 0
     if mode is LayoutMode.INCREMENTAL:
         # 低温 + 少迭代：种子已经收敛，只需要消化"新增/消失节点"的扰动。
         effective = min(iterations, _INCREMENTAL_MAX_ITERATIONS)
@@ -416,6 +418,13 @@ def layout_network(
         ordered[i].id: (float(pos[i, 0]), float(pos[i, 1])) for i in range(len(ordered))
     }
     pos = _fit_canvas(pos, width=width, height=height, padding=padding)
+    # 碎片归位放在 fit **之后**，并且所有「非官方坐标」的布局都要执行 ——
+    # 包括增量。原因：归位后的位置不是力平衡态，如果只在首次力导向后归位，
+    # 下一次增量迭代的斥力会立刻把碎片推回去，用户看到的是「刷新一下图就跳」
+    # （实测检索图 3 节点场景 drift 0.2096，超出 0.15 预算）。
+    # 两次都按同一规则归位，位置才稳定。种子布局（KGML 官方坐标）必须保真，跳过。
+    if not seeded:
+        pos, packed_satellites = _pack_satellites(pos, links, len(ordered))
     # ⚠️ 这次"防重叠"必须带画布边界：`_fit_canvas` 只保证**缩放后**落在内框里，
     # 之后再按 52px 推开过近的节点，没有任何机制阻止它们被推出画布。实测 400 节点
     # 随机图有 24 个节点落到 y ∈ [-62, 698]（画布 640），前端表现为节点被裁掉。
@@ -427,7 +436,15 @@ def layout_network(
     )
 
     metrics = _layout_metrics(pos, links, len(ordered))
-    warnings.extend(_quality_warnings(metrics, len(ordered), len(links), zero_edge_hint))
+    warnings.extend(
+        _quality_warnings(
+            metrics,
+            len(ordered),
+            len(links),
+            zero_edge_hint,
+            packed_satellites=packed_satellites,
+        )
+    )
 
     positions = {ordered[i].id: (float(pos[i, 0]), float(pos[i, 1])) for i in range(len(ordered))}
     drift = None
@@ -693,6 +710,77 @@ def _run_force(
     return pos
 
 
+#: 「碎片分量」的规模上限：绝对 3 个节点，或总节点数的 2%（取大者）。
+#:
+#: 为什么要有上限：两个规模相当的分量（各 500 节点）本该并排展示，硬把它们贴到
+#: 一起只会互相压扁。只有「孤立点 / 两三个点的碎片」才是需要归位的噪声。
+_SATELLITE_MAX_NODES = 3
+_SATELLITE_MAX_RATIO = 0.02
+
+
+def _pack_satellites(
+    pos: np.ndarray,
+    links: Sequence[tuple[int, int]],
+    count: int,
+) -> tuple[np.ndarray, int]:
+    """把孤立点与极小的不连通碎片贴到主分量右侧，按规模降序竖排。
+
+    为什么必须做：FR 的斥力是**全局**的，而碎片内部没有边、也就没有引力把它拉
+    回来 —— 它停在哪里完全由斥力平衡决定。实测「20 节点链 + 5 节点环」时，环被
+    推到主图右缘 20px 处、纵向拉开 220px；孤立点则随机落在主图包围盒内的空白
+    处。两者视觉上都是一个「掉队的节点」，读者第一反应是渲染出错，而不是
+    「这块和主体不连通」。
+
+    归位后碎片有固定间距、按规模排序，读起来更像一个「图例区」而不是故障。
+
+    **调用时机**：`_fit_canvas` 之后（像素坐标），且只在坐标不是「官方种子」时
+    执行。种子布局（KGML 官方坐标）要保真，跳过；力导向与**增量**布局都要归位
+    —— 增量也得归位，否则它用上次的坐标当种子、又被斥力推开，用户看到的是
+    「刷新一下就跳」（实测检索图 3 节点场景 drift 0.2096，超出 0.15 预算）。
+
+    返回 ``(pos, 归位的碎片分量数)``。后者只用于生成如实的提示文案。
+    """
+    if count < 2 or not links:
+        return pos, 0
+    components = _components(_adjacency(count, links))
+    if len(components) < 2:
+        return pos, 0
+
+    main = max(components, key=len)
+    limit = max(_SATELLITE_MAX_NODES, int(round(count * _SATELLITE_MAX_RATIO)))
+    satellites = [comp for comp in components if comp is not main and len(comp) <= limit]
+    if not satellites:
+        return pos, 0
+
+    pos = pos.copy()
+    main_xy = pos[main]
+    main_left = float(main_xy[:, 0].min())
+    main_right = float(main_xy[:, 0].max())
+    main_top = float(main_xy[:, 1].max())
+    main_bottom = float(main_xy[:, 1].min())
+    # 间距以主图尺寸为基准：主图越大碎片离得越远，避免贴在一起像同一块。
+    gap = 0.06 * max(main_right - main_left, main_top - main_bottom, 1e-6)
+
+    satellites.sort(key=lambda comp: (-len(comp), comp[0]))
+    heights = [
+        max(
+            float(np.ptp(pos[comp][:, 1])) if len(comp) > 1 else 0.0,
+            # 单点高度为 0：若按真实高度堆叠，多个孤立点会全部重合在同一个 y 上。
+            gap,
+        )
+        for comp in satellites
+    ]
+    total = sum(heights) + gap * (len(satellites) - 1)
+    cursor = (main_top + main_bottom) / 2 + total / 2
+
+    for comp, height in zip(satellites, heights, strict=True):
+        xs = pos[comp][:, 0]
+        ys = pos[comp][:, 1]
+        pos[comp] += np.array([main_right + gap - float(xs.min()), cursor - float(ys.max())])
+        cursor -= height + gap
+    return pos, len(satellites)
+
+
 def _repulsion(pos: np.ndarray, ideal: float) -> np.ndarray:
     """斥力 ``k²/d``：O(n²) 精确计算；大图退化为对固定抽样集求和。"""
     count = len(pos)
@@ -912,7 +1000,15 @@ def _neighborhood_preservation(
             order = np.argsort(screen_distances[source], kind="stable").tolist()
         else:
             order = sorted(range(count), key=lambda i: float(np.linalg.norm(pos[source] - pos[i])))
-        layout_neighbors = [i for i in order if i != source][:limit]
+        # ⚠️ 候选必须限制在**同一连通分量**内。BFS 只能到达本分量，而空间最近邻
+        # 可以来自任何分量 —— 两边口径不一致时，另一个分量只要被摆得近一点，
+        # 就会挤进 layout_neighbors 把重合率打到 0（实测「4 节点 / 2 分量」的
+        # 蝴蝶结图：碎片归位后 preservation 从 1.0 掉到 0.0，质量门因此误判
+        # 力导向不如种子）。分量之间本来就没有边，跨分量比较没有语义。
+        # `distances` 的键恰好就是该分量可达的全部节点，不用另算一次 BFS。
+        reachable = set(distances)
+        reachable.add(source)
+        layout_neighbors = [i for i in order if i != source and i in reachable][:limit]
 
         overlaps.append(len(set(layout_neighbors) & set(graph_neighbors[:limit])) / limit)
     return float(sum(overlaps) / len(overlaps)) if overlaps else 0.0
@@ -1021,6 +1117,8 @@ def _quality_warnings(
     node_count: int,
     edge_count: int,
     zero_edge_hint: str | None = None,
+    *,
+    packed_satellites: int = 0,
 ) -> list[str]:
     """数据形状类提示（不是布局质量判定）。
 
@@ -1036,7 +1134,14 @@ def _quality_warnings(
         return warnings
     components = int(metrics.get("components", 1))
     if components > 1:
-        warnings.append(f"图含 {components} 个连通分量，孤立子网络会被引力挤到边缘。")
+        # 文案必须与真实行为一致：碎片已经被 `_pack_satellites` 排到主图旁边，
+        # 再说「会被引力挤到边缘」就是在描述一个已经不存在的现象。
+        note = (
+            f"其中 {packed_satellites} 个极小碎片已排到主图右侧，它们与主体之间没有边。"
+            if packed_satellites
+            else "各分量之间没有边，互不约束，会各自聚成一团。"
+        )
+        warnings.append(f"图含 {components} 个连通分量；{note}")
     if node_count and edge_count > 3 * node_count:
         warnings.append(
             f"边密度较高（E/N={edge_count / node_count:.1f}），交叉不可避免；"
