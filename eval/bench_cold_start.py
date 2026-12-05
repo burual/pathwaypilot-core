@@ -11,6 +11,10 @@
 * **首图**：就绪后立刻 `POST /api/viz/large-graph`（5k / 24.9k 边合成图，固定 seed），
   读到响应体结束为止 —— 浏览器渲染与 JS 构图不在口径内；
 * **二次**：同一 payload 再发一次，用来看缓存命中后的地板价；
+* **热 miss**：再发 N 张**同规模、不同 seed** 的图（指纹不同 → 必然 miss）。首次 miss
+  与热 miss 的差才是「首次惩罚」本身：首次请求可能额外背懒加载、pydantic 请求模型
+  首次建模、数值库首次进热路径。**没有这个基准，就不能说「没有首次惩罚」** —— 那只
+  是猜。差值为负、或落在热 miss 自身抖动内，才算没有；
 * **导入分解**：另起一个干净子进程，单独量 `import app.main` 与 `create_app()`，
   用来证明「启动时间全在导入，不在建 app」。
 
@@ -21,6 +25,8 @@
 
     python -m eval.bench_cold_start
     python -m eval.bench_cold_start --nodes 20000 --port 8131 --json
+    python -m eval.bench_cold_start --warm-misses 5
+    python -m eval.bench_cold_start --warm-misses 0   # 只要分段，不判首次惩罚
 """
 
 from __future__ import annotations
@@ -28,17 +34,19 @@ from __future__ import annotations
 import argparse
 import json
 import socket
+import statistics
 import subprocess
 import sys
 import time
 import unicodedata
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from typing import Any, TypedDict
 
 from eval.gen_large_graph import generate
 
-__all__ = ["main", "measure_http", "measure_import"]
+__all__ = ["compare_first_vs_warm", "main", "measure_http", "measure_import"]
 
 
 class HttpTiming(TypedDict):
@@ -49,12 +57,23 @@ class HttpTiming(TypedDict):
     second_ms: float
     first_cache: str
     second_cache: str
+    warm_ms: list[float]
+    warm_cache: list[str]
     n_shown: int | None
     perceived_ms: float
 
 
 #: 默认端口要避开 8000（正式）与 8123（手工探测常用），免得撞上正在跑的服务。
 DEFAULT_PORT = 8130
+
+#: 「首次惩罚」的判定下限（毫秒）。热 miss 自身就有抖动，差值小于它只能算噪声。
+#: 本机实测热 miss 跨度 66–100 ms，取 50 是**更严格**的一侧：宁可多报一次假警报，
+#: 也不要把真实的一次性开销说成噪声。
+PENALTY_TOLERANCE_MS = 50.0
+
+#: 热 miss 用的 seed 起点，必须与 `generate()` 的默认 seed（20261204）不同，
+#: 否则第一张热图与首次那张指纹相同，会命中缓存 —— 那样量到的就不是计算成本。
+WARM_SEED_BASE = 20261205
 
 _IMPORT_PROBE = """
 import json, time
@@ -124,14 +143,51 @@ def _wait_ready(base: str, deadline: float) -> float | None:
     return None
 
 
-def measure_http(payload: dict[str, Any], port: int) -> HttpTiming:
-    """spawn 一个 uvicorn，量「就绪」与「首图 / 二次图」两段。
+def compare_first_vs_warm(first_ms: float, warm_ms: Sequence[float]) -> dict[str, Any]:
+    """首次 miss 与热 miss 对照：判「首次惩罚」到底存不存在。
+
+    为什么不能只比"首次 miss 落在 1 秒内"：1 秒的预算里本来就包含真实计算，只是
+    第一次请求可能**额外**背了懒加载与 pydantic 首次建模。只有拿热进程里的 miss 当
+    基准，多出来的那部分才能被指认为"惩罚"。
+
+    容差取 `max(热 miss 跨度, PENALTY_TOLERANCE_MS)`：热 miss 自己就在抖，差值小于
+    抖动幅度时，任何方向都可能出现，不能当结论。
+    """
+    if not warm_ms:
+        raise ValueError("至少需要一次热 miss 才能做对照")
+    ordered = sorted(warm_ms)
+    median = statistics.median(ordered)
+    spread = ordered[-1] - ordered[0]
+    tolerance = max(spread, PENALTY_TOLERANCE_MS)
+    delta = first_ms - median
+    return {
+        "warm_median_ms": median,
+        "warm_spread_ms": spread,
+        "tolerance_ms": tolerance,
+        "delta_ms": delta,
+        "delta_pct": 100.0 * delta / median if median > 0 else 0.0,
+        # 只有"首次明显更慢"才算惩罚；更快或差在抖动内都不算。
+        "penalty": delta > tolerance,
+    }
+
+
+def measure_http(
+    payload: dict[str, Any],
+    port: int,
+    *,
+    warm_payloads: Sequence[dict[str, Any]] = (),
+) -> HttpTiming:
+    """spawn 一个 uvicorn，量「就绪」「首图 / 二次图」与可选的「热 miss」。
 
     端口被占用或服务起不来时抛 `RuntimeError` —— 这两种情况都拿不到可信数字，
     与其返回一个残缺的字典让调用方自己猜，不如直接失败。
+
+    `warm_payloads` 必须是**规模相同但内容不同**的图：内容相同会命中缓存，量到的
+    就不是计算成本。若真的命中了，这里直接报错而不是把 hit 时间混进 miss 样本里。
     """
     base = f"http://127.0.0.1:{port}"
     body = json.dumps(payload).encode()
+    warm_bodies = [json.dumps(item).encode() for item in warm_payloads]
     if _port_in_use(port):
         # 端口上已经有服务就说明测的不是本脚本起的进程，数字会张冠李戴。
         raise RuntimeError(f"端口 {port} 已被占用，换一个：--port 8131")
@@ -160,15 +216,32 @@ def measure_http(payload: dict[str, Any], port: int) -> HttpTiming:
         second_ms, second_body = _post(f"{base}/api/viz/large-graph", body)
         first_stats = first_body["data"]["spec"]["stats"]
         second_stats = second_body["data"]["spec"]["stats"]
+        # 「首图可用」必须在热 miss **之前**取：二次请求结束时时间轴已推进 `second_ms`，
+        # 减掉它才是用户看到首图的时刻。放到热 miss 之后再算，会把 N 次热请求一起算进
+        # 用户感知 —— 那是自造的慢，不是用户遇到的慢。
+        perceived_ms = (time.perf_counter() - t0) * 1000.0 - second_ms
+        warm_ms: list[float] = []
+        warm_cache: list[str] = []
+        for index, warm_body in enumerate(warm_bodies, start=1):
+            elapsed_ms, warm_result = _post(f"{base}/api/viz/large-graph", warm_body)
+            status = str(warm_result["data"]["spec"]["stats"].get("cache_status"))
+            if status != "miss":
+                raise RuntimeError(
+                    f"第 {index} 张热图的 cache_status 是 {status}，不是 miss："
+                    "热 miss 的 payload 必须与首次那张指纹不同"
+                )
+            warm_ms.append(elapsed_ms)
+            warm_cache.append(status)
         return {
             "startup_ms": (ready - t0) * 1000.0,
             "first_ms": first_ms,
             "second_ms": second_ms,
             "first_cache": str(first_stats.get("cache_status")),
             "second_cache": second_stats.get("cache_status"),
+            "warm_ms": warm_ms,
+            "warm_cache": warm_cache,
             "n_shown": first_stats.get("n_shown"),
-            # 二次请求结束时，时间轴已推进 `second_ms`；减掉它才是「首图可用」的时刻。
-            "perceived_ms": (time.perf_counter() - t0) * 1000.0 - second_ms,
+            "perceived_ms": perceived_ms,
         }
     finally:
         proc.terminate()
@@ -178,8 +251,8 @@ def measure_http(payload: dict[str, Any], port: int) -> HttpTiming:
             proc.kill()
 
 
-def _synthetic_payload(nodes: int, communities: int) -> dict[str, Any]:
-    graph = generate(node_count=nodes, community_count=communities)
+def _synthetic_payload(nodes: int, communities: int, *, seed: int = 20261204) -> dict[str, Any]:
+    graph = generate(node_count=nodes, community_count=communities, seed=seed)
     # genes 是 frozenset，必须转 list 才能过 JSON —— 与 `python -m eval.gen_large_graph --json` 一致。
     return {
         "nodes": [{**node, "genes": sorted(node["genes"])} for node in graph.nodes],
@@ -194,23 +267,41 @@ def main() -> None:
     parser.add_argument(
         "--port", type=int, default=DEFAULT_PORT, help=f"临时端口，默认 {DEFAULT_PORT}"
     )
+    parser.add_argument(
+        "--warm-misses",
+        type=int,
+        default=3,
+        help="额外造几张不同指纹的图来量热 miss，默认 3；0 = 只量首次 miss（不判首次惩罚）",
+    )
     parser.add_argument("--json", action="store_true", help="输出 JSON 而非表格")
     args = parser.parse_args()
+    if args.warm_misses < 0:
+        parser.error("--warm-misses 不能为负")
 
     payload = _synthetic_payload(args.nodes, args.communities)
+    warm_payloads = [
+        _synthetic_payload(args.nodes, args.communities, seed=WARM_SEED_BASE + offset)
+        for offset in range(args.warm_misses)
+    ]
     try:
         # 先量 HTTP 再量导入：反过来的话，导入探针已经把 .pyc 都读进 OS 缓存，
         # 随后 spawn 的进程会显得"启动变快"，那是测量顺序造成的假象。
-        http_stats = measure_http(payload, args.port)
+        http_stats = measure_http(payload, args.port, warm_payloads=warm_payloads)
     except RuntimeError as error:
         print(f"❌ {error}")
         return
     import_stats = measure_import()
+    comparison = (
+        compare_first_vs_warm(http_stats["first_ms"], http_stats["warm_ms"])
+        if http_stats["warm_ms"]
+        else None
+    )
     result = {
         "nodes": len(payload["nodes"]),
         "edges": len(payload["edges"]),
         **{f"import_{key}": value for key, value in import_stats.items()},
         "http": http_stats,
+        "first_vs_warm": comparison,
     }
 
     if args.json:
@@ -225,8 +316,16 @@ def main() -> None:
         ("spawn → /api/health 200", http_stats["startup_ms"]),
         (f"首请求（cache {http_stats['first_cache']}）", http_stats["first_ms"]),
         (f"二次请求（cache {http_stats['second_cache']}）", http_stats["second_ms"]),
-        ("用户感知：spawn → 首图可用", http_stats["perceived_ms"]),
     ]
+    if comparison is not None:
+        rows.append(
+            (
+                f"热 miss（{len(http_stats['warm_ms'])} 次，中位）",
+                comparison["warm_median_ms"],
+            )
+        )
+        rows.append(("首次 − 热", comparison["delta_ms"]))
+    rows.append(("用户感知：spawn → 首图可用", http_stats["perceived_ms"]))
     width = max(_display_width(label) for label, _ in rows)
     for label, value in rows:
         padding = " " * (width - _display_width(label))
@@ -234,14 +333,33 @@ def main() -> None:
     print()
     startup = http_stats["startup_ms"]
     perceived = http_stats["perceived_ms"]
-    algorithm = perceived - startup
+    request_ms = http_stats["first_ms"]
     print(
         f"→ 启动占用户感知的 {100.0 * startup / perceived:.0f}%；"
-        f"首图可用 = 启动 {startup:.0f} ms + 请求 {algorithm:.0f} ms。"
+        f"首图可用 = 启动 {startup:.0f} ms + 首请求 {request_ms:.0f} ms。"
     )
-    print(
-        f"  请求部分（{algorithm:.0f} ms）就是算法真实成本，与稳态 miss 同量级，没有「首次惩罚」。"
-    )
+
+    if comparison is None:
+        # 没量热 miss 就不说"没有首次惩罚" —— 那是猜，不是测。
+        print("  未量热 miss（--warm-misses 0）：不对「首次惩罚」下结论。")
+        return
+
+    spread = comparison["warm_spread_ms"]
+    delta = comparison["delta_ms"]
+    tolerance = comparison["tolerance_ms"]
+    if comparison["penalty"]:
+        print(
+            f"  ⚠️ 首次 miss 比热 miss 慢 {delta:.0f} ms（+{comparison['delta_pct']:.0f}%），"
+            f"超出热 miss 抖动 {spread:.0f} ms → **存在首次惩罚**，值得再拆一层。"
+        )
+    else:
+        print(
+            f"  ✅ 首次 − 热 = {delta:+.0f} ms（{comparison['delta_pct']:+.0f}%），"
+            f"落在容差 {tolerance:.0f} ms（热 miss 自身抖动 {spread:.0f} ms）内 → 没有「首次惩罚」。"
+        )
+        print(
+            f"  即首请求的 {request_ms:.0f} ms 全是算法成本（γ 扫描 + 聚合 + 布局），预热也预支不了。"
+        )
 
 
 if __name__ == "__main__":
