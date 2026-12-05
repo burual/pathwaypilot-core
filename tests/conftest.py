@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -673,3 +674,84 @@ def client(db_engine: Any) -> Iterator[Any]:
             yield test_client
     finally:
         reset_shared_cache()
+
+
+# --------------------------------------------------------------------------- #
+# 6. `.pytest_tmp` 生命周期：仓库内固定位置 + 跑完自动清
+#
+#    为什么不让它落在系统临时目录：本机对「用户目录下的大批量删除」有额外限制，
+#    pytest 收尾清理编号目录时会被中断，表现为 hook 报 exit 1 而用例全绿。
+#    为什么按 pid 分子目录：`--basetemp` 在启动时会整个删掉重来，两轮 pytest 并发
+#    会互删对方正在用的目录（2026-12-04 那批 `assert not self._finalizers`）。
+#    具体删除/重试/权限复位见 pytest_tmp_cleanup.py 的模块文档。
+# --------------------------------------------------------------------------- #
+#: 本进程受管的 basetemp；`None` 表示调用方自己指定了（命令行或 PYTEST_ADDOPTS），不动它。
+_OWNED_BASETEMP: Path | None = None
+
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    """读「是否开启」类环境变量：1/true/yes/on 为真，0/false/no/off 为假。"""
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw not in {"0", "false", "no", "off"}
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """把 basetemp 默认指到仓库内（`<repo>/.pytest_tmp/run-<pid>`）。
+
+    只在调用方**没有**显式指定时生效：`pytest --basetemp=xxx` 与
+    `PYTEST_ADDOPTS=--basetemp=xxx` 都优先，避免接管别人的调试目录。
+    """
+    global _OWNED_BASETEMP
+    if getattr(config.option, "basetemp", None):
+        return
+    if not _env_flag("PATHWAY_PYTEST_TMP", default=True):
+        return
+    from pytest_tmp_cleanup import TMP_DIRNAME, runtime_dir, sweep_stale
+
+    root = _ROOT / TMP_DIRNAME
+    # ⚠️ 必须先建根：pytest 处理 `--basetemp` 时用的是 `mkdir(mode=0o700)`，
+    # **不带 parents=True** —— 根不存在就直接 FileNotFoundError，8 条用例一起
+    # 报 "系统找不到指定的路径"。根本身永不删除，所以这个坑只会在首次出现，
+    # 但首次就足够让全套测试红一遍。
+    root.mkdir(parents=True, exist_ok=True)
+    _OWNED_BASETEMP = runtime_dir(root)
+    config.option.basetemp = str(_OWNED_BASETEMP)
+    # 启动时收掉上一轮的残留：目录名带 pid，属主进程已经不在就没人在用，立刻回收。
+    # 只靠收尾那次不够 —— 实测存在「收尾删掉、十几秒后又被重建」的偶发现象。
+    sweep_stale(root, keep=_OWNED_BASETEMP, reap_abandoned=True)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """跑完清理：全绿就删，非零退出就留着（并提供过期回收兜底）。
+
+    失败的证据要留：临时目录里常有失败用例写出的中间产物。留下的目录由
+    `sweep_stale` 在 6 小时后回收，所以「留」也不会变成新的堆积源。
+    """
+    from pytest_tmp_cleanup import sweep_stale, wipe_tree
+
+    owned = _OWNED_BASETEMP
+    if owned is None:
+        return
+    keep = _env_flag("PATHWAY_KEEP_PYTEST_TMP", default=False)
+    if keep:
+        _announce(session, f"保留临时目录（PATHWAY_KEEP_PYTEST_TMP）：{owned}")
+    elif exitstatus == 0:
+        # ⚠️ 清理失败必须说出来。静默失败过一次：全量 805 绿、目录还在，
+        # 而终端里没有任何提示 —— 残留就是这么攒起来的。
+        if not wipe_tree(owned):
+            _announce(session, f"⚠️ 临时目录没清干净（有句柄占用）：{owned}，6 小时后自动回收")
+    else:
+        _announce(session, f"退出码 {exitstatus}，保留临时目录供排查：{owned}（6 小时后自动回收）")
+    # 无论本轮留不留，都顺手回收更早的残留；本轮目录显式保护，不会被自己的回收删掉。
+    removed = sweep_stale(owned.parent, keep=owned)
+    if removed:
+        _announce(session, f"回收过期临时目录 {len(removed)} 个：{owned.parent}")
+
+
+def _announce(session: pytest.Session, line: str) -> None:
+    """往终端汇报一行；没有 terminal reporter（如 -p no:terminal）就静默。"""
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_line(line)
