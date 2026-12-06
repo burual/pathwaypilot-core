@@ -353,12 +353,16 @@ def main() -> None:
             f"超出热 miss 抖动 {spread:.0f} ms → **存在首次惩罚**，值得再拆一层。"
         )
     else:
+        # 「没超出容差」只能界定上限，不能说成「没有」：多轮实测的中位是 +40 ms 上下，
+        # 单轮还出现过 −21 ms 与 +125 ms —— 一次性开销确实存在，只是远小于噪声。
         print(
             f"  ✅ 首次 − 热 = {delta:+.0f} ms（{comparison['delta_pct']:+.0f}%），"
-            f"落在容差 {tolerance:.0f} ms（热 miss 自身抖动 {spread:.0f} ms）内 → 没有「首次惩罚」。"
+            f"未超出容差 {tolerance:.0f} ms（热 miss 自身抖动 {spread:.0f} ms）"
+            f" → 一次性开销 ≤ {tolerance:.0f} ms，不构成可感知惩罚。"
         )
         print(
-            f"  即首请求的 {request_ms:.0f} ms 全是算法成本（γ 扫描 + 聚合 + 布局），预热也预支不了。"
+            f"  首请求 {request_ms:.0f} ms 的主体是算法成本（γ 扫描 + 聚合 + 布局）；"
+            f"那点一次性初始化预热也预支不了 —— 预热要先付它。"
         )
 
 
