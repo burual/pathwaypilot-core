@@ -13,8 +13,12 @@
 * **二次**：同一 payload 再发一次，用来看缓存命中后的地板价；
 * **热 miss**：再发 N 张**同规模、不同 seed** 的图（指纹不同 → 必然 miss）。首次 miss
   与热 miss 的差才是「首次惩罚」本身：首次请求可能额外背懒加载、pydantic 请求模型
-  首次建模、数值库首次进热路径。**没有这个基准，就不能说「没有首次惩罚」** —— 那只
-  是猜。差值为负、或落在热 miss 自身抖动内，才算没有；
+  首次建模、数值库首次热路径。**没有这个基准，就不能说「没有首次惩罚」** —— 那只
+  是猜。差值为负、或落在热 miss 自身抖动内，才算没有。
+  ⚠️ 两份噪声决定了它的分辨力：单次热 miss 抖 ±50ms（同一张图连测的实测跨度），
+  不同 seed 的图还有约 60ms 的稳定成本差（A/B 交替实测 589 vs 651ms）。所以 N=3 时
+  中位数挡不住这两个噪声，同一判定会在 +17~+125ms 之间摆；默认取 5，且**只判 100ms
+  量级的差异**，判不了 20–30ms。
 * **导入分解**：另起一个干净子进程，单独量 `import app.main` 与 `create_app()`，
   用来证明「启动时间全在导入，不在建 app」。
 
@@ -270,8 +274,11 @@ def main() -> None:
     parser.add_argument(
         "--warm-misses",
         type=int,
-        default=3,
-        help="额外造几张不同指纹的图来量热 miss，默认 3；0 = 只量首次 miss（不判首次惩罚）",
+        default=5,
+        help=(
+            "额外造几张不同指纹的图来量热 miss，默认 5；0 = 只量首次 miss（不判首次惩罚）。"
+            "少于 5 张时中位数抗噪不够 —— 实测 N=3 的差值在 +17~+125 ms 之间摆动"
+        ),
     )
     parser.add_argument("--json", action="store_true", help="输出 JSON 而非表格")
     args = parser.parse_args()
@@ -330,6 +337,17 @@ def main() -> None:
     for label, value in rows:
         padding = " " * (width - _display_width(label))
         print(f"  {label}{padding}  {value:8.0f} ms")
+    if comparison is not None:
+        # 样本原样打出来：只报中位数时，事后无法判断基准是不是被单个低值拉低的。
+        # 2026-12-06 就吃过这个亏 —— 3 个样本里 2 个偏低，中位被压到 742，
+        # 于是差值凭空多出 40 ms，看着像「首次惩罚」。
+        samples = " / ".join(f"{value:.0f}" for value in http_stats["warm_ms"])
+        print(f"  热样本（执行顺序）：{samples} ms，跨度 {comparison['warm_spread_ms']:.0f} ms")
+        if len(http_stats["warm_ms"]) < 5:
+            print(
+                "  ⚠️ 热样本少于 5 个：中位数抗噪不足，本次差值只作参照"
+                "（实测 N=3 时同一判定在 +17~+125 ms 之间摆动）。"
+            )
     print()
     startup = http_stats["startup_ms"]
     perceived = http_stats["perceived_ms"]
