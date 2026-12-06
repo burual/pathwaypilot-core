@@ -718,6 +718,10 @@ def pytest_configure(config: pytest.Config) -> None:
     root.mkdir(parents=True, exist_ok=True)
     _OWNED_BASETEMP = runtime_dir(root)
     config.option.basetemp = str(_OWNED_BASETEMP)
+    # 把「本进程确实接管了」这件事挂到 config 上：测试要校验默认行为，就得有办法
+    # 区分「conftest 设的」与「调用方显式设的」，否则一旦有人用 --basetemp 覆盖，
+    # 校验默认值的用例会无辜变红。
+    config._pathway_owned_basetemp = _OWNED_BASETEMP  # type: ignore[attr-defined]
     # 启动时收掉上一轮的残留：目录名带 pid，属主进程已经不在就没人在用，立刻回收。
     # 只靠收尾那次不够 —— 实测存在「收尾删掉、十几秒后又被重建」的偶发现象。
     sweep_stale(root, keep=_OWNED_BASETEMP, reap_abandoned=True)

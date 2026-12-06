@@ -145,8 +145,14 @@ def test_process_alive_reports_self(tmp_path: Path) -> None:
 
 
 def test_basetemp_points_into_repo(request: pytest.FixtureRequest) -> None:
-    # 由 conftest 的 pytest_configure 设定：确认默认确实落在仓库内、且按 pid 分目录。
-    basetemp = request.config.option.basetemp
-    assert basetemp, "conftest 应已把 basetemp 指到 .pytest_tmp 下"
-    assert Path(basetemp).parent.name == ".pytest_tmp"
-    assert Path(basetemp).name == f"run-{os.getpid()}"
+    """conftest 接管时，basetemp 应落在仓库内且按 pid 分目录。
+
+    调用方**有权**显式指定（`--basetemp=...` / `PYTEST_ADDOPTS`），那时 conftest 主动
+    不接管 —— 本用例校验的是「默认行为」，不能因为别人改了默认就失败。
+    """
+    owned = getattr(request.config, "_pathway_owned_basetemp", None)
+    if owned is None:
+        pytest.skip("调用方显式指定了 basetemp，本用例只校验 conftest 的默认值")
+    assert Path(owned).parent.name == ".pytest_tmp"
+    assert Path(owned).name == f"run-{os.getpid()}"
+    assert str(owned) == str(request.config.option.basetemp)
